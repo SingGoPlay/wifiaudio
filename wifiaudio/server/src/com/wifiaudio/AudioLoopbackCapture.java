@@ -104,7 +104,7 @@ public final class AudioLoopbackCapture {
     */
     public void start(Context context, int i) throws Exception {
         Class<?>[] clsArr;
-        int i2;
+        int i2 = 0;
         int iIntValue;
         int iDetectDeviceSampleRate = i <= 0 ? detectDeviceSampleRate(context) : i;
         if (iDetectDeviceSampleRate != 48000 && iDetectDeviceSampleRate != 96000 && iDetectDeviceSampleRate != 192000) {
@@ -129,35 +129,23 @@ public final class AudioLoopbackCapture {
         }
         Object objNewInstance2 = cls4.getConstructor(cls).newInstance(cls2.getMethod("build", null).invoke(objNewInstance, null));
         objNewInstance2.getClass().getMethod("setFormat", AudioFormat.class).invoke(objNewInstance2, createAudioFormat(iDetectDeviceSampleRate));
+        // v4.21 修复：反编译把这段搞乱了 —— registerAudioPolicyStatic 返回 0 才是成功，
+        // 原反编译代码写成 if (iIntValue == 0) throw（正好判反），而且重复注册了两次。
+        // 这里按 v4.18 原版逻辑重写：取 routeFlag（找不到 RENDER 就退回 LOOP_BACK）→ 注册一次。
         try {
-            clsArr = null;
-            try {
-                i2 = cls3.getField(this.keepPlayingOnDevice ? "ROUTE_FLAG_LOOP_BACK_RENDER" : "ROUTE_FLAG_LOOP_BACK").getInt(null);
-            } catch (NoSuchFieldException unused2) {
-                i2 = cls3.getField("ROUTE_FLAG_LOOP_BACK").getInt(clsArr);
-                objNewInstance2.getClass().getMethod("setRouteFlags", Integer.TYPE).invoke(objNewInstance2, Integer.valueOf(i2));
-                Object objInvoke = cls4.getMethod("build", clsArr).invoke(objNewInstance2, clsArr);
-                Object objNewInstance3 = cls6.getConstructor(Context.class).newInstance(context);
-                cls6.getMethod("addMix", cls3).invoke(objNewInstance3, objInvoke);
-                Object objInvoke2 = cls6.getMethod("build", clsArr).invoke(objNewInstance3, clsArr);
-                Method declaredMethod = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", cls5);
-                declaredMethod.setAccessible(true);
-                iIntValue = ((Integer) declaredMethod.invoke(clsArr, objInvoke2)).intValue();
-                if (iIntValue == 0) {
-                }
-            }
-        } catch (NoSuchFieldException unused3) {
-            clsArr = null;
+            i2 = cls3.getField(this.keepPlayingOnDevice ? "ROUTE_FLAG_LOOP_BACK_RENDER" : "ROUTE_FLAG_LOOP_BACK").getInt(null);
+        } catch (NoSuchFieldException unused2) {
+            i2 = cls3.getField("ROUTE_FLAG_LOOP_BACK").getInt(null);
         }
         objNewInstance2.getClass().getMethod("setRouteFlags", Integer.TYPE).invoke(objNewInstance2, Integer.valueOf(i2));
-        Object objInvoke3 = cls4.getMethod("build", clsArr).invoke(objNewInstance2, clsArr);
+        Object objInvoke3 = cls4.getMethod("build").invoke(objNewInstance2);
         Object objNewInstance32 = cls6.getConstructor(Context.class).newInstance(context);
         cls6.getMethod("addMix", cls3).invoke(objNewInstance32, objInvoke3);
-        Object objInvoke22 = cls6.getMethod("build", clsArr).invoke(objNewInstance32, clsArr);
+        Object objInvoke22 = cls6.getMethod("build").invoke(objNewInstance32);
         Method declaredMethod2 = AudioManager.class.getDeclaredMethod("registerAudioPolicyStatic", cls5);
         declaredMethod2.setAccessible(true);
-        iIntValue = ((Integer) declaredMethod2.invoke(clsArr, objInvoke22)).intValue();
-        if (iIntValue == 0) {
+        iIntValue = ((Integer) declaredMethod2.invoke(null, objInvoke22)).intValue();
+        if (iIntValue != 0) {
             throw new RuntimeException("registerAudioPolicyStatic returned " + iIntValue);
         }
         AudioRecord audioRecord = (AudioRecord) cls5.getMethod("createAudioRecordSink", cls3).invoke(objInvoke22, objInvoke3);

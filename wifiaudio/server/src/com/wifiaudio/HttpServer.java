@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.json.JSONException;
 
 /* loaded from: classes.dex */
 public final class HttpServer implements Mixer.Sink {
@@ -45,8 +46,11 @@ public final class HttpServer implements Mixer.Sink {
         this.running = true;
         Thread thread = new Thread(new Runnable() { // from class: com.wifiaudio.HttpServer.1
             @Override // java.lang.Runnable
-            public void run() throws IOException {
-                HttpServer.this.acceptLoop();
+            public void run() {
+                try {
+                    HttpServer.this.acceptLoop();
+                } catch (IOException ignored) {
+                }
             }
         }, "http-accept");
         this.acceptThread = thread;
@@ -61,8 +65,11 @@ public final class HttpServer implements Mixer.Sink {
                 final Socket socketAccept = this.serverSocket.accept();
                 new Thread(new Runnable() { // from class: com.wifiaudio.HttpServer.2
                     @Override // java.lang.Runnable
-                    public void run() throws IOException {
-                        HttpServer.this.handle(socketAccept);
+                    public void run() {
+                        try {
+                            HttpServer.this.handle(socketAccept);
+                        } catch (IOException ignored) {
+                        }
                     }
                 }, "http-client").start();
             } catch (IOException e) {
@@ -75,8 +82,8 @@ public final class HttpServer implements Mixer.Sink {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void handle(Socket socket) throws IOException {
-        byte[] bArr;
-        int iIndexOf;
+        byte[] bArr = null;
+        int iIndexOf = -1;
         try {
             socket.setSoTimeout(5000);
             InputStream inputStream = socket.getInputStream();
@@ -139,7 +146,11 @@ public final class HttpServer implements Mixer.Sink {
         if ("/".equals(str)) {
             sendText(socket, 200, "text/html; charset=utf-8", indexHtml(this.port));
         } else if ("/status".equals(str)) {
-            sendText(socket, 200, "application/json", Status.toJson());
+            try {
+                sendText(socket, 200, "application/json", Status.toJson());
+            } catch (JSONException e) {
+                sendText(socket, 500, "text/plain; charset=utf-8", "status serialization error");
+            }
         } else if ("/stream".equals(str) || "/stream.wav".equals(str)) {
             streamWav(socket);
         } else {
@@ -200,9 +211,10 @@ public final class HttpServer implements Mixer.Sink {
             try {
                 try {
                     try {
-                        httpClient.out.write(httpClient.queue.take());
+                        byte[] bArr = httpClient.queue.take();
+                        httpClient.out.write(bArr);
                         httpClient.out.flush();
-                        Status.bytesSent += r3.length;
+                        Status.bytesSent += bArr.length;
                     } catch (InterruptedException unused) {
                         httpClient.closed = true;
                         this.clients.remove(httpClient);
@@ -222,7 +234,7 @@ public final class HttpServer implements Mixer.Sink {
                     Util.log("Http", "stream client disconnected");
                     throw th;
                 }
-            } catch (IOException unused4) {
+            } catch (RuntimeException unused4) {
             }
         }
         httpClient.closed = true;

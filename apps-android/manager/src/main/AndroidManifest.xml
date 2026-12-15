@@ -1,17 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 从 WiFiAudio管理器-com.wifiaudio.manager-4.20.apk 还原（versionCode=420 / versionName=4.20） -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="WiFiAudio 管理器"
         android:icon="@drawable/icon2"
-        android:allowBackup="true">
+        android:allowBackup="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
-            android:name="com.wifiaudio.manager.MainActivity"
+            android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="portrait">
             <intent-filter>
@@ -19,7 +18,5 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
     </application>
-
 </manifest>

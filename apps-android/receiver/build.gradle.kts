@@ -7,14 +7,14 @@ plugins {
 
 android {
     namespace = "com.wifiaudio.receiver"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.wifiaudio.receiver"
         minSdk = 26
         targetSdk = 36
-        versionCode = 420
-        versionName = "4.20"
+        versionCode = 421
+        versionName = "4.21"
     }
     buildTypes {
         release {

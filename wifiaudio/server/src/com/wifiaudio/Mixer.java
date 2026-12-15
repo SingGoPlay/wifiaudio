@@ -12,10 +12,13 @@ public final class Mixer {
     public static final int OUT_RATE = 48000;
     private static final int POOL_SIZE = 24;
     private static final int QUEUE_FRAMES = 8;
+    /** v4.21 音乐模式（稳定优先）：分发队列 64 帧 ≈ 683ms @48k/512，尽量不丢帧 */
+    public static final int STABLE_QUEUE_FRAMES = 64;
+    public static final int STABLE_POOL_SIZE = 72;
     private final Thread dispatchThread;
     private final List<Sink> sinks = new CopyOnWriteArrayList();
-    private final ArrayBlockingQueue<Frame> queue = new ArrayBlockingQueue<>(QUEUE_FRAMES);
-    private final ArrayBlockingQueue<byte[]> pool = new ArrayBlockingQueue<>(POOL_SIZE);
+    private final ArrayBlockingQueue<Frame> queue;
+    private final ArrayBlockingQueue<byte[]> pool;
     private volatile boolean running = true;
     private long drops = 0;
     private long lastDropLogAt = 0;
@@ -38,19 +41,35 @@ public final class Mixer {
     }
 
     public Mixer() {
-        for (int i = 0; i < POOL_SIZE; i++) {
+        this(QUEUE_FRAMES, POOL_SIZE);
+    }
+
+    /** 自定义队列深度（音乐模式/稳定优先：更深的队列 + 更大的缓冲池，代价是延迟） */
+    public Mixer(int queueFrames, int poolSize) {
+        if (queueFrames < 1) {
+            queueFrames = QUEUE_FRAMES;
+        }
+        if (poolSize < queueFrames) {
+            poolSize = queueFrames;
+        }
+        this.queue = new ArrayBlockingQueue<>(queueFrames);
+        this.pool = new ArrayBlockingQueue<>(poolSize);
+        for (int i = 0; i < poolSize; i++) {
             this.pool.offer(new byte[2048]);
         }
         Thread thread = new Thread(new Runnable() { // from class: com.wifiaudio.Mixer.1
             @Override // java.lang.Runnable
-            public void run() throws InterruptedException {
-                Mixer.this.dispatchLoop();
+            public void run() {
+                try {
+                    Mixer.this.dispatchLoop();
+                } catch (InterruptedException ignored) {
+                }
             }
         }, "mixer-dispatch");
         this.dispatchThread = thread;
         thread.setDaemon(true);
         thread.start();
-        Util.log("Mixer", "dispatch thread started (queue=8 frames, pool=24x2048B)");
+        Util.log("Mixer", "dispatch thread started (queue=" + queueFrames + " frames, pool=" + poolSize + "x2048B)");
     }
 
     public void addSink(Sink sink) {
@@ -182,9 +201,10 @@ public final class Mixer {
         }
         int i6 = 0;
         for (int i7 = 0; i7 < i3; i7++) {
-            double d = (i7 * i) / i3;
-            double d2 = d - ((int) d);
-            short s = (short) ((sArr[r3] * (1.0d - d2)) + (sArr[Math.min(r3 + 1, i - 1)] * d2));
+            double d = (double) i7 * i / i3;
+            int iIdx = (int) d;
+            double d2 = d - iIdx;
+            short s = (short) ((sArr[iIdx] * (1.0d - d2)) + (sArr[Math.min(iIdx + 1, i - 1)] * d2));
             byte b = (byte) (s & 255);
             bArr2[i6] = b;
             byte b2 = (byte) (s >> 8);
@@ -206,12 +226,13 @@ public final class Mixer {
         }
         int i6 = 0;
         for (int i7 = 0; i7 < i3; i7++) {
-            double d = (i7 * i) / i3;
+            double d = (double) i7 * i / i3;
             int i8 = (int) d;
             int iMin = Math.min(i8 + 1, i - 1);
-            double d2 = 1.0d - (d - i8);
-            short s = (short) ((sArr[i8] * d2) + (sArr[iMin] * r6));
-            short s2 = (short) ((sArr2[i8] * d2) + (sArr2[iMin] * r6));
+            double frac = d - i8;
+            double d2 = 1.0d - frac;
+            short s = (short) ((sArr[i8] * d2) + (sArr[iMin] * frac));
+            short s2 = (short) ((sArr2[i8] * d2) + (sArr2[iMin] * frac));
             bArr2[i6] = (byte) (s & 255);
             bArr2[i6 + 1] = (byte) (s >> 8);
             int i9 = i6 + 3;

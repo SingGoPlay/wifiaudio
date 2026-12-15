@@ -46,9 +46,15 @@ public final class Main {
             System.exit(1);
             return;
         }
-        final Mixer mixer = new Mixer();
         boolean zUseUdp = config.useUdp();
         boolean zGameMode = config.gameMode();
+        boolean zStableMode = config.stableMode();
+        // v4.21 音乐模式（稳定优先）：Mixer 分发队列 8→64 帧（≈683ms），先别丢帧再说
+        final Mixer mixer = zStableMode
+                ? new Mixer(Mixer.STABLE_QUEUE_FRAMES, Mixer.STABLE_POOL_SIZE)
+                : new Mixer();
+        // 协议头 mode 字节：0=music 1=game 2=music_stable（老接收端把 2 当 music 处理，兼容）
+        final int iModeCode = zStableMode ? 2 : (zGameMode ? 1 : 0);
         final AudioLoopbackCapture audioLoopbackCapture = new AudioLoopbackCapture(config.localRender());
         final int iPcmRate = config.pcmRate();
         StringBuilder sb = new StringBuilder("step2/5: AudioPolicy loopback capture start (targetRate=");
@@ -106,9 +112,9 @@ public final class Main {
         Util.log("Main", sb2.toString());
         Status.codec = "pcm";
         Status.bitrate = Status.sampleRate * 16 * Status.channels;
-        final StreamServer streamServer = new StreamServer(config.tcpPort(), Status.sampleRate, Status.channels, zGameMode ? 1 : 0, zUseUdp);
+        final StreamServer streamServer = new StreamServer(config.tcpPort(), Status.sampleRate, Status.channels, iModeCode, zUseUdp);
         final HttpServer httpServer = new HttpServer(config.httpPort(), Status.sampleRate, Status.channels);
-        final UdpServer udpServer = new UdpServer(config.tcpPort(), Status.sampleRate, Status.channels, zGameMode ? 1 : 0);
+        final UdpServer udpServer = new UdpServer(config.tcpPort(), Status.sampleRate, Status.channels, iModeCode);
         Util.log("Main", "step3/5: network servers start (tcp=" + config.tcpPort() + " http=" + config.httpPort() + " udp=" + udpServer.getPort() + ") ...");
         try {
             streamServer.start();
@@ -117,7 +123,7 @@ public final class Main {
             Status.tcpPort = config.tcpPort();
             Status.httpPort = config.httpPort();
             Status.udpPort = config.tcpPort() + UdpServer.UDP_PORT_OFFSET;
-            Status.mode = zGameMode ? "game" : "music";
+            Status.mode = zStableMode ? "music_stable" : (zGameMode ? "game" : "music");
             Status.transport = zUseUdp ? "udp" : "tcp";
             Util.log("Main", "step3 done");
             final DiscoveryServer discoveryServer = new DiscoveryServer(config.tcpPort());
@@ -143,7 +149,7 @@ public final class Main {
             if (iAutoOffMinutes > 0) {
                 Thread thread = new Thread(new Runnable() { // from class: com.wifiaudio.Main.3
                     @Override // java.lang.Runnable
-                    public void run() throws InterruptedException {
+                    public void run() {
                         try {
                             Thread.sleep(iAutoOffMinutes * 60000);
                             Util.log("Main", "定时关闭触发（" + iAutoOffMinutes + " 分钟）");
@@ -176,34 +182,41 @@ public final class Main {
             }, "loopback-read").start();
             new Thread(new Runnable() { // from class: com.wifiaudio.Main.5
                 @Override // java.lang.Runnable
-                public void run() throws JSONException, InterruptedException, IOException {
+                public void run() {
                     while (Status.running) {
                         try {
                             Thread.sleep(2000L);
                             Status.save();
                         } catch (InterruptedException unused) {
                             return;
+                        } catch (Throwable ignored) {
                         }
                     }
                 }
             }, "status-writer").start();
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() { // from class: com.wifiaudio.Main.6
                 @Override // java.lang.Runnable
-                public void run() throws JSONException, IOException {
+                public void run() {
                     Util.log("Main", "shutting down...");
                     Status.running = false;
                     CallCapture callCapture3 = callCapture;
                     if (callCapture3 != null) {
                         callCapture3.stop();
                     }
-                    discoveryServer.stop();
-                    udpServer.stop();
-                    streamServer.stop();
-                    httpServer.stop();
+                    try {
+                        discoveryServer.stop();
+                        udpServer.stop();
+                        streamServer.stop();
+                        httpServer.stop();
+                    } catch (Throwable ignored) {
+                    }
                     mixer.stop();
                     audioLoopbackCapture.stop();
                     Status.running = false;
-                    Status.save();
+                    try {
+                        Status.save();
+                    } catch (Throwable ignored) {
+                    }
                 }
             }));
             StringBuilder sb3 = new StringBuilder("service ready. TCP=");
@@ -215,7 +228,7 @@ public final class Main {
             sb3.append(" codec=");
             sb3.append(Status.codec);
             sb3.append(" mode=");
-            sb3.append(zGameMode ? "game" : "music");
+            sb3.append(Status.mode);
             sb3.append(" transport=");
             sb3.append(zUseUdp ? "udp" : "tcp");
             sb3.append(" ip=");

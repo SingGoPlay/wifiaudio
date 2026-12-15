@@ -16,7 +16,10 @@ public final class UdpServer implements Mixer.Sink {
     private static final long HEARTBEAT_TIMEOUT_MS = 6000;
     private static final byte[] MAGIC = {87, 70, 65, 85};
     private static final int MAX_PAYLOAD_BYTES = 1200;
+    private static final int SEQ_HEADER_BYTES = 4;      // 每包 4 字节大端 seq（不是队列深度！）
     private static final int SEND_QUEUE_MAX = 4;
+    private static final int STABLE_SEND_QUEUE_MAX = 128; // v4.21 音乐模式发送队列
+    private final int sendQueueMax;
     public static final int UDP_PORT_OFFSET = 1000;
     private final int channels;
     private Thread hbThread;
@@ -39,6 +42,7 @@ public final class UdpServer implements Mixer.Sink {
         this.sampleRate = i2;
         this.channels = i3;
         this.mode = i4;
+        this.sendQueueMax = i4 == 2 ? STABLE_SEND_QUEUE_MAX : SEND_QUEUE_MAX;
     }
 
     public int getPort() {
@@ -63,16 +67,22 @@ public final class UdpServer implements Mixer.Sink {
         thread.start();
         Thread thread2 = new Thread(new Runnable() { // from class: com.wifiaudio.UdpServer.2
             @Override // java.lang.Runnable
-            public void run() throws JSONException, IOException {
-                UdpServer.this.recvLoop();
+            public void run() {
+                try {
+                    UdpServer.this.recvLoop();
+                } catch (Exception ignored) {
+                }
             }
         }, "udp-recv");
         this.recvThread = thread2;
         thread2.start();
         Thread thread3 = new Thread(new Runnable() { // from class: com.wifiaudio.UdpServer.3
             @Override // java.lang.Runnable
-            public void run() throws InterruptedException {
-                UdpServer.this.heartbeatLoop();
+            public void run() {
+                try {
+                    UdpServer.this.heartbeatLoop();
+                } catch (InterruptedException ignored) {
+                }
             }
         }, "udp-hb");
         this.hbThread = thread3;
@@ -118,7 +128,7 @@ public final class UdpServer implements Mixer.Sink {
 
     private void enqueue(DatagramPacket datagramPacket) {
         synchronized (this.sendQ) {
-            while (this.sendQ.size() >= SEND_QUEUE_MAX) {
+            while (this.sendQ.size() >= this.sendQueueMax) {
                 this.sendQ.pollFirst();
                 this.sendDrops++;
             }
@@ -178,7 +188,7 @@ public final class UdpServer implements Mixer.Sink {
     }
 
     private boolean isMagic(DatagramPacket datagramPacket) {
-        if (datagramPacket.getLength() < SEND_QUEUE_MAX) {
+        if (datagramPacket.getLength() < SEQ_HEADER_BYTES) {
             return false;
         }
         byte[] data = datagramPacket.getData();
@@ -188,9 +198,9 @@ public final class UdpServer implements Mixer.Sink {
 
     private void sendFormat(InetSocketAddress inetSocketAddress) {
         try {
+            int iSenderLatencyMs = Status.senderLatencyMs();
             byte[] bArr = {87, 70, 65, 85, 1, 0, 0, 0, 0, 0, (byte) this.channels, 16, (byte) this.mode, 1, (byte) (iSenderLatencyMs & 255), (byte) ((iSenderLatencyMs >> 8) & 255)};
             putIntLE(bArr, 6, this.sampleRate);
-            int iSenderLatencyMs = Status.senderLatencyMs();
             sendTo(inetSocketAddress, bArr);
         } catch (Throwable unused) {
         }
@@ -220,13 +230,13 @@ public final class UdpServer implements Mixer.Sink {
         for (InetSocketAddress inetSocketAddress : this.targets.keySet()) {
             try {
                 int iNextSeq = nextSeq(inetSocketAddress);
-                int i3 = i2 + SEND_QUEUE_MAX;
+                int i3 = i2 + SEQ_HEADER_BYTES;
                 byte[] bArr2 = new byte[i3];
                 bArr2[0] = (byte) (iNextSeq >> 24);
                 bArr2[1] = (byte) (iNextSeq >> 16);
                 bArr2[2] = (byte) (iNextSeq >> 8);
                 bArr2[3] = (byte) iNextSeq;
-                System.arraycopy(bArr, i, bArr2, SEND_QUEUE_MAX, i2);
+                System.arraycopy(bArr, i, bArr2, SEQ_HEADER_BYTES, i2);
                 enqueue(new DatagramPacket(bArr2, i3, inetSocketAddress.getAddress(), inetSocketAddress.getPort()));
             } catch (Throwable unused) {
             }

@@ -1,6 +1,7 @@
 #!/bin/bash
-# 打包发送端 KernelSU/Magisk 刷机包（还原自 v3.9 产物结构）
-# 结构：install.sh + common/service.sh + META-INF/update-binary（Magisk 标准刷机包）
+# 打包发送端模块 zip（纯 KernelSU 模块）
+# 结构：customize.sh（安装 + 热安装请求）+ service.sh（手动模式）+ bin/ 等
+#       （不再带 Magisk 的 META-INF/update-binary 与 install.sh）
 set -e
 cd "$(dirname "$0")"
 
@@ -8,8 +9,7 @@ cd "$(dirname "$0")"
 
 # 修正 CRLF 与权限
 find module -type f -name "*.sh" -exec sed -i 's/\r$//' {} \;
-find module/META-INF -type f -exec sed -i 's/\r$//' {} \; 2>/dev/null || true
-chmod 0755 module/bin/wifiaudio.sh module/common/service.sh module/install.sh module/uninstall.sh
+chmod 0755 module/bin/wifiaudio.sh module/service.sh module/uninstall.sh module/customize.sh module/hotinstall.sh
 
 OUT=wifiaudio-ksu-v3.9.zip
 rm -f "$OUT"

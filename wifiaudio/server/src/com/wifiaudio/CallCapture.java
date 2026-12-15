@@ -103,8 +103,11 @@ public final class CallCapture {
         this.running = true;
         this.thread = new Thread(new Runnable() { // from class: com.wifiaudio.CallCapture.1
             @Override // java.lang.Runnable
-            public void run() throws InterruptedException {
-                CallCapture.this.loop();
+            public void run() {
+                try {
+                    CallCapture.this.loop();
+                } catch (InterruptedException ignored) {
+                }
             }
         }, "call-capture");
         this.thread.start();

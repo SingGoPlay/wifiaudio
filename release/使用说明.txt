@@ -1,15 +1,15 @@
 ════════════════════════════════════════
-  WiFiAudio 全家桶 v4.18（免费 · 无广告 · 不杀后台）
+  WiFiAudio 全家桶 v4.21（免费 · 无广告 · 不杀后台）
 ════════════════════════════════════════
 
 【三件套说明】
-1. wifiaudio-ksu.zip         发送端模块（需 KernelSU 或 Magisk）
+1. wifiaudio-ksu.zip         发送端模块（纯 KernelSU 模块，v3.10）
 2. WifiAudioReceiver.apk     接收端 App（另一台设备播放）
 3. WifiAudioManager.apk      管理 App（配置管理，root 直连）
 
 【快速上手】
-发送端：
-  1. 刷 wifiaudio-ksu.zip → 重启
+发送端（KernelSU）：
+  1. 刷 wifiaudio-ksu.zip（支持热安装：刷完即生效，无需重启）
   2. WiFiAudio 管理器 App 开启「启用广播」
   3. 记下 IP
 
@@ -17,24 +17,28 @@
   1. 装 WifiAudioReceiver.apk
   2. 自动发现附近设备，或填 IP → 连接 → 出声
 
-PC 播放：VLC 打开 http://发送端IP:47801/stream（PCM 模式）
-         AAC 模式改用 http://发送端IP:47801/stream.aac
-         （v4.18 起 HTTP 流带标准响应头，VLC/ffplay/浏览器均可识别）
+PC 播放：VLC 打开 http://发送端IP:47801/stream（PCM 直通）
+
+【模式】（管理器 → 🌐 模式与网络 → 模式）
+🎵 音乐（默认）：TCP + PCM
+🎮 游戏：低延迟（UDP + 小缓冲）
+🛡 音乐模式（稳定优先）：大缓冲 + 合批写，不管延迟，尽量不丢帧
 
 【配置建议】
 🎮 游戏：游戏模式（UDP+PCM+低缓冲）→ 延迟约 50-80ms
 🎵 听歌：音乐模式（TCP+PCM）→ 稳定
-🗜️ 弱网：OPUS 64kbps
+🛡 老丢帧/时不时卡一下：音乐模式（稳定优先）
 
 【常见问题】
 - 没声音：接收端点「测试音」验证扬声器；看「诊断」
 - 想低调：游戏时关闭广播（服务退出，进程消失）
 - 配置存哪：/storage/emulated/0/WiFiAudio/config.json
 - 日志：/storage/emulated/0/WiFiAudio/capture.log
+- 热安装：刷模块后不用重启，服务会自动切到新版本
 
 【特性】
-- PCM/OPUS/AAC 三编码（软解，任何 ROM 稳）
-- 异步硬解 + 软解自动兜底
+- 全量音频捕获（媒体/游戏/通知/系统音效/VoIP 通话）
+- PCM 无损直通（48k/96k/192k 跟随设备）
 - AAudio 低延迟输出
 - 局域网自动发现 / 域名连接
 - 断线自动重连

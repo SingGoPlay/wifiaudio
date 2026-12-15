@@ -63,6 +63,15 @@ public final class Config {
         return "game".equalsIgnoreCase(get("mode", "music"));
     }
 
+    /**
+     * v4.21 音乐模式（稳定优先，不管延迟）：mode = "music_stable"（兼容简写 "stable"）。
+     * 目的：把发送侧队列加深、tcp 合批写，让"丢帧"尽量不发生 —— 代价是延迟变大。
+     */
+    public boolean stableMode() {
+        String str = get("mode", "music").trim();
+        return "music_stable".equalsIgnoreCase(str) || "stable".equalsIgnoreCase(str);
+    }
+
     public boolean useUdp() {
         return "udp".equalsIgnoreCase(get("transport", "tcp"));
     }

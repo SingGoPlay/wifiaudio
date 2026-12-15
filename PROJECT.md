@@ -10,7 +10,7 @@
 
 - **发送端**（KernelSU/Magisk 模块，需 root）：捕获手机播放的**全部音频**（媒体/游戏/通知/闹钟/系统音效/**VoIP 通话**如微信语音），经 WiFi 局域网广播
 - **接收端**（Android App）：另一台设备实时收听；**PC 用 VLC** 打开 HTTP 流也能听
-- 当前版本：**v4.18**（接收端/管理器/发声器三端版本号统一，versionCode 418；模块 module.prop 走独立版本线 v3.7/307）
+- 当前版本：**v4.21**（接收端/管理器/发声器三端版本号统一，versionCode 421；模块 module.prop 走独立版本线 v3.10/310）
 
 **技术亮点**：全量捕获（含 VoIP）、三编码（PCM/OPUS/AAC 软解兜底）、高采样率 PCM（48k/96k/192k 跟随设备）、UDP/TCP 可选（发射端决定、接收端自动跟随）、多端同时接收、低延迟游戏模式（~70-100ms）、MIUI 风格 UI（Kotlin + Compose + miuix）、自适应缓冲（欠载驱动）、AAudio exclusive 低延迟输出、GitHub 自动更新检测。
 
@@ -101,13 +101,13 @@ BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 
 - 仓库：**https://github.com/SingGoPlay/wifiaudio**（公开）
 - 本地副本：`/workspace/wifiaudio-github/`（git remote 已配好，含 token）
-- 更新检测：App 启动时查 `releases/latest` 的 tag_name 对比自身 versionName（**三端版本号必须统一**，当前 4.18/418）
+- 更新检测：App 启动时查 `releases/latest` 的 tag_name 对比自身 versionName（**三端版本号必须统一**，当前 4.21/421）
 - 发布新版本：
 ```bash
 cd /workspace/wifiaudio-github
 # 1. 同步代码: tar 复制 /workspace 相关目录到副本（排除 build/.gradle/*.keystore）
 # 2. git add -A && git commit && git push
-# 3. GH_TOKEN=xxx ./upload_release.sh v4.18 "说明"   （打 tag + 建 Release + 上传 release/ 4 个产物）
+# 3. GH_TOKEN=xxx ./upload_release.sh v4.21 "说明"   （打 tag + 建 Release + 上传 release/ 4 个产物）
 ```
 
 ---

@@ -116,7 +116,7 @@ public final class FakeContext extends ContextWrapper {
     }
 
     private static Context getSystemContextQuiet() {
-        Context context;
+        Context context = null;
         Object obj = ACTIVITY_THREAD;
         if (obj != null) {
             try {

@@ -38,12 +38,13 @@ public final class Util {
             }
             Thread thread = new Thread(new Runnable() { // from class: com.wifiaudio.Util.1
                 @Override // java.lang.Runnable
-                public void run() throws IOException {
+                public void run() {
                     while (true) {
                         try {
                             Util.writeLine((String) Util.LOG_Q.take());
                         } catch (InterruptedException unused) {
                             return;
+                        } catch (IOException ignored) {
                         }
                     }
                 }

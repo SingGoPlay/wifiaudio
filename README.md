@@ -2,10 +2,10 @@
 
 把手机变成 **WiFi 音频发射器**：实时捕获设备播放的所有音频（媒体 / 游戏 / 通知 / 系统音效 / VoIP 通话），通过局域网 WiFi 广播出去，另一台设备（Android 手机/平板 或 PC）即可实时收听。
 
-**✅ 同时支持 KernelSU 与 Magisk**（同一份安装包，安装时自动适配平台）
+**✅ 纯 KernelSU 模块**（v4.21 起；支持热安装：刷完即生效，无需重启）
 
-> **📌 关于 v4.20 源码**：本仓库源码由 v4.20 构建产物（模块 v3.9 刷机包 + 接收端/管理器 4.20 APK）**逆向恢复**而来，原始源码已丢失。完整的 4.18 → 4.20 变更说明见 [CHANGES_4.18_to_4.20.md](CHANGES_4.18_to_4.20.md)。
-> 注意：Compose UI（`MainActivity.kt`）反编译后为 Java 形态（`MainActivityKt.java`），逻辑完整但不是 Kotlin/Compose 源文件；4.20 起**编码链路下线，仅传输未压缩 PCM**。
+> **📌 关于 v4.21 源码状态**：v4.20 曾由构建产物逆向恢复（见 [CHANGES_4.18_to_4.20.md](CHANGES_4.18_to_4.20.md)）；v4.21 起 `apps-android` 回退到 **v4.18 的 Kotlin 源码**（反编译的 Java/Compose 无法编译），发送端保留 v4.20 的 **PCM-only** 逻辑并修复了反编译错误。
+> 4.20 起**编码链路下线，仅传输未压缩 PCM**；模块自 v4.21 起为纯 KernelSU 模块（customize.sh + 热安装）。
 
 ## ✨ 功能特性
 
@@ -108,6 +108,7 @@ gradle :receiver:assembleRelease :manager:assembleRelease
 
 | 版本 | 里程碑 |
 |---|---|
+| v4.21 | 发送端从反编译恢复中修复（23 个编译错误 + `registerAudioPolicyStatic` 判断写反导致无法捕获）；`apps-android` 回退到 v4.18 Kotlin 并新增「模式」下拉；发送端新增 **音乐模式 `music_stable`**（大缓冲 64 帧 / TCP 队列 256 帧 / 合批写，不管延迟只求不丢帧）；模块改为**纯 KernelSU 形态**（`customize.sh` + `hotinstall.sh`，支持免重启热安装）；模块 v3.10 |
 | v4.20 | **编码链路下线，仅保留 PCM**（发送端删 OPUS/AAC 编码器、接收端删 5 个解码类、配置移除 codec/码率）；接收端新增诊断面板、延迟分解、连接预设、AAudio 容错回退、内置测试音；管理器新增服务日志、重启服务、发送队列/分发丢帧统计；发送端新增 `auto_off_min` 定时关闭；模块改为标准刷机包结构（v3.9）。源码由构建产物逆向恢复 |
 | v4.18 | 修复 HTTP 流缺响应头（PC/VLC 打不开 `/stream`）；Mixer 线程解耦（编码/UDP 不再阻塞捕获）；编码不匹配返回 409 |
 | v4.x | Kotlin + Compose + miuix 重构；自适应缓冲（欠载驱动）；AAudio exclusive；高采样率 PCM；URL/端口转发支持 |

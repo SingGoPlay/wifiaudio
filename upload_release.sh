@@ -2,7 +2,7 @@
 # 一键发布：把 release/ 里的安装包上传到 GitHub Releases
 # 用法:
 #   GH_TOKEN=你的token ./upload_release.sh                  # 用最新 tag
-#   GH_TOKEN=你的token ./upload_release.sh v4.18 "描述"
+#   GH_TOKEN=你的token ./upload_release.sh v4.21 "描述"
 #
 # 安全特性（v4.18 增加，起因是曾误传旧版 APK 到 Release）：
 #   1) 上传前校验每个 APK 的 versionName 是否与 tag 一致（有 aapt 时）；不一致直接中止
@@ -11,7 +11,7 @@
 set -e
 TOKEN=${GH_TOKEN:?请设置 GH_TOKEN 环境变量（GitHub Personal Access Token）}
 REPO="SingGoPlay/wifiaudio"
-TAG="${1:-v4.18}"
+TAG="${1:-v4.21}"
 BODY="${2:-WiFiAudio 发行版}"
 cd "$(dirname "$0")"
 
