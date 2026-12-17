@@ -236,7 +236,14 @@ public class PlayerService extends Service {
         worker = new Thread(new Runnable() {
             @Override
             public void run() {
-                connectAndPlay(ip, port, transport, buffer);
+                try {
+                    connectAndPlay(ip, port, transport, buffer);
+                } catch (Throwable t) {
+                    // 兜底：任何未捕获的 Error（如 UnsatisfiedLinkError）都不能让整个进程闪退
+                    Log.e(TAG, "player thread fatal", t);
+                    addLog("播放线程异常: " + t);
+                    emit("error", "错误: " + t, null, 0, 0);
+                }
             }
         }, "wifiaudio-player");
         worker.start();
@@ -576,7 +583,9 @@ public class PlayerService extends Service {
         }
         if ("low".equals(buffer)) return 40;
         if ("high".equals(buffer)) return 160;
-        return mode == 1 ? 40 : 80;
+        if (mode == 1) return 40;   // turbo 极致低延迟
+        if (mode == 2) return 160;  // hifi 极致高音质
+        return 80;
     }
 
     /** 创建解码器：按用户选择（auto 硬解优先+软解兜底 / hard 强制硬解 / soft 软解），可指定解码器 */
@@ -717,6 +726,7 @@ public class PlayerService extends Service {
                 boolean started = false;
                 while (running) {
                     byte[] frame = null;
+                    int gapFill = 0;
                     synchronized (jitter) {
                         if (queuedMs[0] >= targetMs[0] || started && !jitter.isEmpty()) {
                             Map.Entry<Long, byte[]> e = jitter.firstEntry();
@@ -726,6 +736,13 @@ public class PlayerService extends Service {
                             started = true;
                             // 稳定检测：连续 200 包无丢包则减小抖动缓冲（延迟最低）
                             long seq = e.getKey();
+                            // v4.22 丢包补静音：seq 有缺口 → 按缺口补等长 0 数据（最多补 1 秒）
+                            //   之前是"收到什么播什么"，丢包会让时间轴缩短 → 漂移/电音
+                            if (isPcm && lastSeq[0] >= 0 && seq > lastSeq[0] + 1) {
+                                long missing = seq - lastSeq[0] - 1;
+                                long maxFill = (long) rate * frameBytes;   // 1 秒
+                                gapFill = (int) Math.min(missing * (long) frame.length, maxFill);
+                            }
                             if (lastSeq[0] >= 0 && seq == lastSeq[0] + 1) {
                                 stableCount[0]++;
                                 if (stableCount[0] >= 40 && targetMs[0] > 20) {
@@ -744,6 +761,19 @@ public class PlayerService extends Service {
                     if (frame == null) {
                         try { Thread.sleep(2); } catch (InterruptedException e) { break; }
                         continue;
+                    }
+                    if (gapFill > 0) {
+                        try {
+                            byte[] zeros = new byte[gapFill];
+                            if (fPcmOut != null) {
+                                fPcmOut.writePcmBytes(zeros, zeros.length);
+                                sink.receivedBytes += zeros.length;
+                                sink.writtenFrames += zeros.length / (channels * 2);
+                            } else {
+                                sink.writePcm(zeros, zeros.length);
+                            }
+                        } catch (Throwable ignored) {
+                        }
                     }
                     try {
                         if (codecType == 0) {
@@ -813,7 +843,9 @@ public class PlayerService extends Service {
         }
         if ("low".equals(buffer)) return 20;   // 1 帧@48k≈21.3ms
         if ("high".equals(buffer)) return 160;
-        return mode == 1 ? 20 : 80;           // auto: game 20ms / music 80ms
+        if (mode == 1) return 20;    // turbo 极致低延迟
+        if (mode == 2) return 160;   // hifi 极致高音质
+        return 80;                   // balanced
     }
 
     /** 包时长估算：PCM 按字节数精确换算；编码流按 20ms/帧 */
@@ -1164,14 +1196,29 @@ public class PlayerService extends Service {
                 if ((System.nanoTime() - waitStart) / 1e6 > 2500) break;
                 try { Thread.sleep(10); } catch (InterruptedException e) { return; }
             }
+            boolean dry = false;
             while (!closed) {
                 byte[] chunk = pollChunk();
                 if (chunk == null) {
-                    underruns++;
-                    lastUnderrunTime = System.currentTimeMillis();
+                    if (out != null) {
+                        // v4.22 AAudio 路径：队列空 ≠ 真欠载 —— AAudio 输出端里还有数据在播就不算。
+                        // 之前不管输出端、每 10ms underruns++ 一次 → 下溢暴涨 + 目标水位被抬高。
+                        if (outBufferMs() <= 2) {
+                            if (!dry) {
+                                underruns++;
+                                lastUnderrunTime = System.currentTimeMillis();
+                                dry = true;
+                            }
+                        }
+                    } else {
+                        // AudioTrack 路径保持原逻辑（它由 write 阻塞节流，行为一直稳定）
+                        underruns++;
+                        lastUnderrunTime = System.currentTimeMillis();
+                    }
                     try { Thread.sleep(10); } catch (InterruptedException e) { break; }
                     continue;
                 }
+                dry = false;
                 try {
                     if (out != null) {
                         out.writePcmBytes(chunk, chunk.length); // AAudio 低延迟输出
@@ -1184,6 +1231,15 @@ public class PlayerService extends Service {
             }
         }
 
+        /** 输出端（AAudio）内部尚未播出的缓冲毫秒数；失败返回 0 */
+        private int outBufferMs() {
+            try {
+                return out != null ? out.getBufferMs() : 0;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
+
         /** 周期性（≥500ms）：自适应水位（欠载驱动）+ 漂移伺服 + 统计刷新 */
         private void maybeAdapt() {
             long now = System.nanoTime();
@@ -1192,6 +1248,10 @@ public class PlayerService extends Service {
             jitterMs = (int) Math.round(jitterEwma);
             int queuedMs;
             synchronized (this) { queuedMs = (int) (queuedFrames * 1000 / rate); }
+            // v4.22：AAudio 的输出端缓冲也要算进「水位」——之前只看 jitter 队列，
+            // AAudio 内建的大缓冲把队列吸空 → 误判欠载 → 目标水位被抬高 → 漂移伺服乱丢帧。
+            int outMs = out != null ? outBufferMs() : 0;
+            int levelMs = queuedMs + outMs;
             if (adaptive) {
                 // 欠载驱动：只有真正发生欠载（队列空/播放中断）才加深；
                 // TCP 攒包造成的到达间隔波动不加深。稳定则收缩。
@@ -1202,8 +1262,10 @@ public class PlayerService extends Service {
                     targetMs = Math.max(targetMs - 10, minMs);
                 }
             }
-            // 漂移伺服：队列水位持续 > 目标+40ms 超过 2 秒 → 小步丢 5ms
-            if (queuedMs > targetMs + 40) {
+            // 漂移伺服：水位持续 > 目标+40ms 超过 2 秒 → 小步丢 5ms
+            //（AAudio 用总水位 queuedMs+outMs；AudioTrack 仍只看队列，其内部缓冲常满不能算）
+            int servoMs = out != null ? levelMs : queuedMs;
+            if (servoMs > targetMs + 40) {
                 overTargetStreak++;
                 if (overTargetStreak >= 4) {
                     dropSamples(rate / 200); // 5ms
@@ -1213,7 +1275,7 @@ public class PlayerService extends Service {
                 overTargetStreak = 0;
             }
             // 当前总缓冲（队列 + 输出端内部未播放）
-            currentMs = queuedMs + (out != null ? out.getBufferMs() : sink.getBufferMs());
+            currentMs = queuedMs + (out != null ? outMs : sink.getBufferMs());
         }
     }
 

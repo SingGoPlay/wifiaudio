@@ -130,7 +130,18 @@ public interface AudioOut {
         public boolean open(int rate, int channels, int bufferMs) {
             this.rate = rate;
             this.channels = channels;
-            handle = AaudioNative.open(rate, channels, bufferMs);
+            if (!AaudioNative.isLoaded()) {
+                // 原生库没加载成功（例如 .so 缺依赖符号）→ 交给上层回退 AudioTrack，不能抛 UnsatisfiedLinkError
+                PlayerService.logStatic("AAudio 不可用（原生库未加载），回退 AudioTrack");
+                handle = 0;
+                return false;
+            }
+            try {
+                handle = AaudioNative.open(rate, channels, bufferMs);
+            } catch (Throwable t) {
+                PlayerService.logStatic("AAudio 打开失败: " + t);
+                handle = 0;
+            }
             if (handle == 0) {
                 PlayerService.logStatic("AAudio 打开失败");
                 return false;

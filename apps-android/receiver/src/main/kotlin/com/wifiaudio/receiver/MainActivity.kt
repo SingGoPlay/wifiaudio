@@ -12,6 +12,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -26,14 +27,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -183,16 +190,36 @@ object AppState {
 
 @Composable
 fun App(activity: ComponentActivity, prefs: SharedPreferences) {
-    val night = prefs.getBoolean("night_mode", false)
-    val controller = remember(night) { ThemeController(isDark = night) }
-    MiuixTheme(controller = controller) {
-        MainScreen(activity, prefs, controller)
+    // 主题模式三态：system（默认，跟随系统）/ light / dark
+    // 老配置兼容：没有 theme_mode 时看旧的 night_mode 布尔值
+    val themeMode = remember {
+        mutableStateOf(
+            prefs.getString("theme_mode", null)
+                ?: if (prefs.getBoolean("night_mode", false)) "dark" else "system"
+        )
+    }
+    val dark = when (themeMode.value) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()   // 系统切换深浅色时自动重组
+    }
+    // Material 3 Expressive + Monet 动态取色（API 31+）；三态：system / light / dark
+    val ctx = LocalContext.current
+    val dynamic = Build.VERSION.SDK_INT >= 31
+    val scheme = when (themeMode.value) {
+        "dark" -> if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme()
+        "light" -> if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme()
+        else -> if (dark) (if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme())
+                else (if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme())
+    }
+    MaterialTheme(colorScheme = scheme) {
+        MainScreen(activity, prefs, themeMode, dark)
     }
 }
 
 @Composable
-private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences, controller: ThemeController) {
-    val night = remember { mutableStateOf(prefs.getBoolean("night_mode", false)) }
+private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences,
+                       themeMode: MutableState<String>, dark: Boolean) {
     // 更新检测（页面最顶端横幅）
     var updateTag by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -202,7 +229,7 @@ private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences, co
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (night.value) Color(0xFF242424) else Color(0xFFF7F7F7))
+            .background(if (dark) Color(0xFF242424) else Color(0xFFF7F7F7))
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
@@ -218,10 +245,15 @@ private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences, co
                 modifier = Modifier.weight(1f)
             )
             Card(onClick = {
-                night.value = !night.value
-                prefs.edit().putBoolean("night_mode", night.value).apply()
+                // 主题三态循环：跟随系统 → 浅色 → 深色 → 跟随系统
+                val next = when (themeMode.value) { "system" -> "light"; "light" -> "dark"; else -> "system" }
+                themeMode.value = next
+                prefs.edit().putString("theme_mode", next).apply()
             }, modifier = Modifier.padding(0.dp)) {
-                Text(text = if (night.value) "☀️" else "🌙", modifier = Modifier.padding(10.dp))
+                Text(
+                    text = when (themeMode.value) { "system" -> "🔄"; "light" -> "☀️"; else -> "🌙" },
+                    modifier = Modifier.padding(10.dp)
+                )
             }
         }
 
@@ -246,8 +278,8 @@ private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences, co
 private fun HeroCard(activity: ComponentActivity) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        cornerRadius = 20.dp,
-        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = AppState.heroColor)
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = AppState.heroColor)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -281,7 +313,7 @@ private fun HeroCard(activity: ComponentActivity) {
 
 @Composable
 private fun HeroButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = modifier.height(40.dp), cornerRadius = 16.dp) {
+    Button(onClick = onClick, modifier = modifier.height(40.dp), shape = RoundedCornerShape(16.dp)) {
         Text(text = text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -383,9 +415,9 @@ private fun ConfigCard(activity: ComponentActivity, prefs: SharedPreferences) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(58.dp),
-                cornerRadius = 18.dp,
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(
-                    color = if (connected) Color(0xFFE64340) else Color(0xFF3482FF),
+                    containerColor = if (connected) Color(0xFFE64340) else Color(0xFF3482FF),
                     contentColor = Color.White
                 )
             ) {
@@ -411,14 +443,14 @@ private fun ConfigCard(activity: ComponentActivity, prefs: SharedPreferences) {
                 TextField(
                     value = FormState.ip,
                     onValueChange = { FormState.ip = it },
-                    label = "IP / 域名 / URL（可带端口）",
+                    label = { Text("IP / 域名 / URL（可带端口）") },
                     modifier = Modifier.weight(1f).height(52.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 TextField(
                     value = FormState.port,
                     onValueChange = { FormState.port = it },
-                    label = "端口",
+                    label = { Text("端口") },
                     modifier = Modifier.width(110.dp).height(52.dp)
                 )
             }
@@ -462,7 +494,7 @@ private fun ConfigCard(activity: ComponentActivity, prefs: SharedPreferences) {
                 TextField(
                     value = FormState.customMs,
                     onValueChange = { FormState.customMs = it },
-                    label = "缓冲毫秒（20~500，越小延迟越低）",
+                    label = { Text("缓冲毫秒（20~500，越小延迟越低）") },
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 )
             }
@@ -573,7 +605,7 @@ private fun PresetCard(activity: ComponentActivity, prefs: SharedPreferences) {
                 TextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = "预设名",
+                    label = { Text("预设名") },
                     modifier = Modifier.weight(1f).height(52.dp)
                 )
                 Spacer(Modifier.width(8.dp))
@@ -771,7 +803,7 @@ private fun UpdateBanner(tag: String, ctx: Context) {
     if (tag.isEmpty()) return
     Card(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = Color(0xFFEAF2FF))
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -791,7 +823,7 @@ private fun UpdateBanner(tag: String, ctx: Context) {
                     } catch (_: Throwable) {
                     }
                 },
-                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = Color(0xFF3482FF))
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF3482FF))
             ) {
                 Text(
                     text = "去下载",

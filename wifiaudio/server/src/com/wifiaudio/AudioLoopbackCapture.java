@@ -175,17 +175,26 @@ public final class AudioLoopbackCapture {
         return builder.build();
     }
 
+    /** v4.22 turbo（极致低延迟）：一次读 2.5ms（120 帧）—— AudioRecord.read 阻塞到凑满为止，
+     *  读多少就决定了下游最小的“攒批”粒度（默认 512 帧 = 10.7ms）。 */
+    public static final int TURBO_READ_FRAMES = 120;
+    public static final int TURBO_READ_BYTES = TURBO_READ_FRAMES * CHANNELS * 2;
+
     public int read(byte[] bArr) {
+        return read(bArr, MAX_READ_BYTES);
+    }
+
+    public int read(byte[] bArr, int i) {
         AudioRecord audioRecord = this.recorder;
         if (audioRecord == null) {
             return -1;
         }
-        int i = audioRecord.read(bArr, 0, MAX_READ_BYTES);
-        if (i > 0) {
-            this.framesRead += i / 4;
+        int n = audioRecord.read(bArr, 0, i);
+        if (n > 0) {
+            this.framesRead += n / 4;
             probeCaptureLatency();
         }
-        return i;
+        return n;
     }
 
     public void stop() {

@@ -4,6 +4,7 @@
  */
 #include <jni.h>
 #include <aaudio/AAudio.h>
+#include <android/log.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -27,8 +28,14 @@ Java_com_wifiaudio_AaudioNative_open(JNIEnv *env, jclass clazz,
     // 独占模式：绕过混音器，延迟最低（设备不支持时自动回退 shared，AAudio 保证不失败）
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_EXCLUSIVE);
     if (bufferMs > 0) {
-        // 容量留足（防 write 阻塞），实际缓冲稍后压到 burst 级
-        AAudioStreamBuilder_setBufferCapacityInFrames(builder, (int32_t) (rate * (bufferMs + 200) / 1000));
+        // v4.22 上限收紧：原来是 rate*(bufferMs+200)/1000（默认 280ms）。
+        // AAudio 遇到 underrun 会自动把 buffer 往上加（上限 = capacity），实测涨到 ~180ms，
+        // 会把 PcmJitterBuffer 抽空 → 误判欠载 + 目标水位被抬高 + 漂移伺服乱丢帧。
+        // 这里把容量钳在 20~80ms：AAudio 最多只能长到 80ms，不能再涨到 180ms。
+        int32_t capMs = bufferMs;
+        if (capMs < 20) capMs = 20;
+        if (capMs > 80) capMs = 80;
+        AAudioStreamBuilder_setBufferCapacityInFrames(builder, (int32_t) (rate * capMs / 1000));
     }
 
     aaudio_result_t r = AAudioStreamBuilder_openStream(builder, &stream);
@@ -49,7 +56,13 @@ Java_com_wifiaudio_AaudioNative_open(JNIEnv *env, jclass clazz,
         int32_t target = burst * 4;
         int32_t cap = AAudioStream_getBufferCapacityInFrames(stream);
         if (target > cap) target = cap;
-        if (target > 0) AAudioStream_setBufferSizeInFrames(stream, target);
+        if (target > 0) {
+            int32_t actual = AAudioStream_setBufferSizeInFrames(stream, target);
+            __android_log_print(ANDROID_LOG_INFO, "AaudioJNI",
+                    "open: rate=%d ch=%d burst=%d target=%d actual=%d cap=%d (%.1fms)",
+                    rate, channels, burst, target, actual, cap,
+                    actual > 0 ? actual * 1000.0 / rate : -1.0);
+        }
     }
 
     r = AAudioStream_requestStart(stream);

@@ -111,16 +111,19 @@ a{color:var(--accent)}
 <div class="card">
   <h2>模式预设（一键切换）</h2>
   <div style="display:flex;gap:10px" id="modeRow">
-    <div class="mode-btn" id="modeMusic" onclick="setMode('music')">
-      <span class="big">🎵 音乐</span>高音质 · 稳定
+    <div class="mode-btn" id="modeBalanced" onclick="setMode('balanced')">
+      <span class="big">⚖ 均衡</span>默认 · 自适应缓冲
     </div>
-    <div class="mode-btn" id="modeGame" onclick="setMode('game')">
-      <span class="big">🎮 游戏</span>低延迟 · 竞技
+    <div class="mode-btn" id="modeTurbo" onclick="setMode('turbo')">
+      <span class="big">⚡ 极致低延迟</span>UDP · 2.5ms 小包
+    </div>
+    <div class="mode-btn" id="modeHifi" onclick="setMode('hifi')">
+      <span class="big">🎵 极致高音质</span>TCP · 大缓冲
     </div>
   </div>
   <div class="row" style="margin-top:6px">
     <div><div class="label">传输协议</div>
-    <div class="desc">TCP 可靠稳定 / UDP 更低延迟（游戏模式自动用 UDP）</div></div>
+    <div class="desc">仅「均衡」模式生效；⚡低延迟自动 UDP / 🎵高音质自动 TCP</div></div>
     <select id="selTransport" onchange="markDirty()">
       <option value="tcp">TCP</option>
       <option value="udp">UDP</option>
@@ -370,7 +373,7 @@ function parsePreset(path) {
 function applyPresetFile(path) {
   var p = parsePreset(path);
   if (Object.keys(p).length === 0) { toast("预设读取失败"); return; }
-  if (p.mode) updateModeUI(p.mode === "game" ? "game" : "music", false);
+  if (p.mode) updateModeUI(p.mode, false);
   if (p.transport) document.getElementById("selTransport").value = p.transport;
   if (p.pcm_rate) document.getElementById("selPcmRate").value = p.pcm_rate;
   if (p.local_render) document.getElementById("selRender").value = p.local_render === "1" ? "1" : "0";
@@ -395,7 +398,7 @@ function savePreset() {
   exec("mkdir -p '" + MODDIR + "/presets_user/'");
   var c = MODDIR + "/presets_user/" + name + ".conf";
   var lines = ["# 自定义预设", "name=" + name, "desc=自定义预设",
-    "mode=" + (document.getElementById("modeGame").classList.contains("active") ? "game" : "music"),
+    "mode=" + currentMode(),
     "transport=" + document.getElementById("selTransport").value,
     "pcm_rate=" + document.getElementById("selPcmRate").value,
     "local_render=" + document.getElementById("selRender").value,
@@ -495,7 +498,7 @@ function loadConfig() {
   document.getElementById("inTcpPort").value = String(m.tcp_port || "47800");
   document.getElementById("inHttpPort").value = String(m.http_port || "47801");
   document.getElementById("selTransport").value = m.transport || "tcp";
-  updateModeUI((m.mode === "game") ? "game" : "music", false);
+  updateModeUI(m.mode, false);
   dirty = false;
   configRetried = false;
   wlog("loadConfig 成功: enabled=" + m.enabled + " mode=" + m.mode);
@@ -515,17 +518,34 @@ function ensureConfigLoaded() {
   }, 700);
 }
 
+function normMode(m) {
+  m = ("" + (m || "")).toLowerCase();
+  if (m === "turbo" || m === "game") return "turbo";
+  if (m === "hifi" || m === "music_stable" || m === "stable") return "hifi";
+  return "balanced";
+}
+
+function currentMode() {
+  if (document.getElementById("modeTurbo").classList.contains("active")) return "turbo";
+  if (document.getElementById("modeHifi").classList.contains("active")) return "hifi";
+  return "balanced";
+}
+
 function updateModeUI(mode, markD) {
-  document.getElementById("modeMusic").classList.toggle("active", mode === "music");
-  document.getElementById("modeGame").classList.toggle("active", mode === "game");
+  mode = normMode(mode);
+  document.getElementById("modeBalanced").classList.toggle("active", mode === "balanced");
+  document.getElementById("modeTurbo").classList.toggle("active", mode === "turbo");
+  document.getElementById("modeHifi").classList.toggle("active", mode === "hifi");
   if (markD) { dirty = true; }
 }
 
 function setMode(mode) {
   updateModeUI(mode, true);
-  // 游戏模式自动切 UDP；音乐模式自动切 TCP
-  document.getElementById("selTransport").value = (mode === "game") ? "udp" : "tcp";
-  toast("已选择「" + (mode === "game" ? "游戏" : "音乐") + "」模式，请点「保存并应用」生效");
+  // 传输由模式决定：⚡ turbo 强制 UDP / 🎵 hifi 强制 TCP（仅均衡模式看上面那个 select）
+  if (mode === "turbo") document.getElementById("selTransport").value = "udp";
+  if (mode === "hifi") document.getElementById("selTransport").value = "tcp";
+  var nm = mode === "turbo" ? "⚡ 极致低延迟" : (mode === "hifi" ? "🎵 极致高音质" : "⚖ 均衡");
+  toast("已选择「" + nm + "」模式，请点「保存并应用」生效");
 }
 
 function refreshStatus() {
@@ -544,7 +564,8 @@ function refreshStatus() {
   var ip = st.ip || exec("ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | head -1 | cut -d' ' -f2").trim()
               || exec("getprop dhcp.wlan0.ipaddress 2>/dev/null").trim() || "—";
   document.getElementById("stIp").textContent = ip;
-  var modeName = st.mode === "game" ? "🎮 游戏" : "🎵 音乐";
+  var _m = normMode(st.mode);
+  var modeName = _m === "turbo" ? "⚡ 极致低延迟" : (_m === "hifi" ? "🎵 极致高音质" : "⚖ 均衡");
   document.getElementById("stMode").textContent = modeName + " / " + (st.transport||"—").toUpperCase();
   document.getElementById("stCodec").textContent = (st.codec || "—").toUpperCase();
   document.getElementById("stRate").textContent = (st.sampleRate || 0) > 0 ? (st.sampleRate / 1000) + " kHz" : "—";
@@ -627,7 +648,7 @@ function saveConfig() {
   // 生成 JSON 配置（写入 /storage/emulated/0/WiFiAudio/config.json，用户可访问）
   var content = JSON.stringify({
     enabled: document.getElementById("swEnabled").classList.contains("on") ? 1 : 0,
-    mode: document.getElementById("modeGame").classList.contains("active") ? "game" : "music",
+    mode: currentMode(),
     local_render: parseInt(document.getElementById("selRender").value) || 0,
     transport: document.getElementById("selTransport").value,
     tcp_port: parseInt(document.getElementById("inTcpPort").value) || 47800,

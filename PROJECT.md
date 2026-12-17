@@ -1,182 +1,354 @@
-# WiFiAudio 项目说明书（给新 AI / 新对话的快速上手）
+# WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 阅读本文件 + 关键源码后即可继续开发。**不要随意重构、不要改协议、构建前确认环境。**
-
----
-
-## 1. 这是什么
-
-**WiFiAudio —— 无线音频广播系统**：把 Android 手机变成"系统级音频发射器"。
-
-- **发送端**（KernelSU/Magisk 模块，需 root）：捕获手机播放的**全部音频**（媒体/游戏/通知/闹钟/系统音效/**VoIP 通话**如微信语音），经 WiFi 局域网广播
-- **接收端**（Android App）：另一台设备实时收听；**PC 用 VLC** 打开 HTTP 流也能听
-- 当前版本：**v4.21**（接收端/管理器/发声器三端版本号统一，versionCode 421；模块 module.prop 走独立版本线 v3.10/310）
-
-**技术亮点**：全量捕获（含 VoIP）、三编码（PCM/OPUS/AAC 软解兜底）、高采样率 PCM（48k/96k/192k 跟随设备）、UDP/TCP 可选（发射端决定、接收端自动跟随）、多端同时接收、低延迟游戏模式（~70-100ms）、MIUI 风格 UI（Kotlin + Compose + miuix）、自适应缓冲（欠载驱动）、AAudio exclusive 低延迟输出、GitHub 自动更新检测。
+> 最后更新：2026-12-17 ｜ 当前版本 **v4.22**（本地已构建，**未提交 / 未发布**）
+> 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
 
-## 2. 工作区目录结构（/workspace）
+## 0. 30 秒速览
 
-| 路径 | 内容 | 构建方式 |
+**WiFiAudio** 把 Android 手机变成「系统级音频发射器」：
+
+| 组件 | 包名 | 说明 |
 |---|---|---|
-| `wifiaudio/` | **发送端模块** + 旧版命令行构建（Java） | 命令行 |
-| ├─ `module/` | KernelSU/Magisk 模块本体（service.sh、wifiaudio.sh、WebUI、预设） | — |
-| ├─ `server/` | 捕获服务 Java 源码（`com.wifiaudio.*`）+ JNI 软解库 .so | `server/build.sh` |
-| ├─ `receiver/` | **旧版**接收端（纯 Java View，已被 apps-android 取代，保留备用） | `receiver/build_apk.sh` |
-| └─ `docs/README.md` | 完整功能文档 | — |
-| `apps-android/` | **新版 App（Kotlin + Compose + miuix）**，Gradle 多模块 | Gradle |
-| ├─ `receiver/` | 新版接收端（Java 播放引擎 + Kotlin UI） | `gradle :receiver:assembleRelease` |
-| └─ `manager/` | 发射端管理器（root 直连，RootShell.java + Kotlin UI） | `gradle :manager:assembleRelease` |
-| `tone/` | 发声器 App（测试音，命令行构建） | `tone/build_apk.sh` |
-| `audiotest/` | 解码链路测试 App | 命令行 |
-| `release/` | **发行版产物**：wifiaudio-ksu.zip + 3 个 APK + 使用说明 | — |
-| `wifiaudio-github/` | **GitHub 仓库副本**（git 已初始化，remote 指向 SingGoPlay/wifiaudio） | git |
-| `toolchain/` | Gradle 8.13、NDK r27c、musl、fdk-aac、opus 源码、**aapt2 wrapper** | — |
-| `android-sdk/` | SDK（build-tools 35、platforms android-35/36/37.0） | — |
-| `build_all.sh` | 命令行一键构建（模块 + 旧版接收端 + 管理器） | — |
-| `PROJECT.md` | 本文件 | — |
+| **发射端模块** `wifiaudio-ksu.zip` | —（KernelSU 模块，v3.11） | root 下用 `app_process` 跑 Java 服务，**AudioPolicy loopback 反射捕获全部系统音频**（媒体/游戏/通知/铃声/**VoIP 通话**），经 WiFi 广播（TCP / UDP / HTTP） |
+| **接收端 App** | `com.wifiaudio.receiver` | 另一台设备实时播放（PCM 直通 → AudioTrack / AAudio） |
+| **管理器 App** | `com.wifiaudio.manager` | 配置发射端（root 直连）、启停服务、状态/日志 |
+
+- 4.20 起**只传 PCM16**（OPUS/AAC 编码链路已下线，代码里还残留 4.18 的解码文件但没人用）。
+- 4.21 起模块改为**纯 KernelSU 模块**（删了 Magisk 的 META-INF/install.sh），**支持热安装**（刷完免重启）。
+- 4.22 起 **三档 mode**：`balanced`（均衡）/ `turbo`（极致低延迟）/ `hifi`（极致高音质）、AAudio 修复、UI 换 **Material 3** + Monet 动态取色。
+- **版本号**：App 端必须统一 —— **4.22 / 422**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
 
 ---
 
-## 3. 架构
+## 1. 一张图看懂数据流
 
 ```
-发送端 (root, app_process 守护进程 wifiaudio-capture)
-  AudioLoopbackCapture (AudioPolicy loopback 反射捕获, 48k/96k/192k PCM16)
-    → Mixer 分发（同一份 PCM 广播给所有 Sink）
-      ├─ StreamServer TCP 47800（裸 PCM 流，每客户端队列 + 发送线程）
-      ├─ UdpServer   UDP 48800（4 字节 seq + PCM 包，心跳保活）
-      ├─ HttpServer  HTTP 47801（WAV 头 + PCM 流，VLC/浏览器用）
-      └─ OpusEncoder / AacEncoder（MediaCodec 编码，可选项）
+【发送端 · root 进程 com.wifiaudio.Main (app_process)】
+  AudioLoopbackCapture（反射 AudioPolicy / AudioMix / AudioMixingRule）
+    → Mixer（捕获线程只入队；独立 mixer-dispatch 线程串行分发，队列满丢最旧 + mixerDrops 计数）
+       ├─ StreamServer  TCP 47800  每客户端队列 + 发送线程（hifi 模式合批写 / Nagle / SNDBUF 512K）
+       ├─ UdpServer     UDP 48800  (tcp+1000)  4字节大端 seq + payload；turbo 模式 480B 小包
+       ├─ HttpServer    HTTP 47801 /stream(WAV PCM) /stream.aac /stream.opus /status /
+       └─ DiscoveryServer  UDP 广播 47802（局域网发现）
+  CallCapture（可选，蜂窝通话）
 
-接收端 App
-  TCP: socket 读裸流 → PcmJitterBuffer（预缓冲 + 欠载驱动自适应 + 漂移伺服）
-  UDP: 收包按 seq 排序 → 毫秒级抖动队列（下限 20ms）
-  → PCM: AudioTrack 直通 / AAudio exclusive（采样率校验匹配才用）
-  → OPUS/AAC: 硬解优先，失败自动切 libopus/fdk-aac 软解（JNI）
+【接收端 App】
+  TCP: socket 读 → PcmJitterBuffer（预缓冲 target + 欠载驱动自适应 + 漂移伺服 dropSamples）
+  UDP: TreeMap<seq,payload> 抖动队列 → seq 缺口补静音
+  → PCM: AudioTrack（默认） / AAudio（JNI，exclusive 低延迟）
+  → 统计：延迟/缓冲/跳帧/下溢 通过 StateListener 内存回调（不要用广播）
 ```
 
-**协议要点**：16 字节格式头（`WFAU` + codec + sampleRate + channels + mode + transport）；TCP 裸字节流无帧界；UDP 每包 4 字节大端 seq；OPUS/AAC 帧带 2 字节长度前缀。**传输协议（TCP/UDP）由发射端决定**（config transport），StreamServer 的 header[13] 反映实际配置，接收端固定 `auto` 跟随。
+### 协议要点（**改动前必读，别改**）
+
+**16 字节格式头**（TCP 连接后 / UDP 每个格式包；`WFAU` magic）：
+
+| 偏移 | 含义 |
+|---|---|
+| 0..3 | `WFAU` |
+| 4 | version = 1 |
+| 5 | codec：0=PCM（现在恒 0）、1=AAC、2=OPUS（旧） |
+| 6..9 | sampleRate（小端 uint32） |
+| 10 | channels |
+| 11 | bitsPerSample（PCM 时 16） |
+| 12 | **mode**：0=balanced、1=turbo、2=hifi（旧语义：0=music 1=game 2=music_stable，接收端对 2 的默认按 music 处理） |
+| 13 | transport：0=tcp、1=udp（**发送端实际使用的传输**，接收端固定 auto 跟随） |
+| 14..15 | senderLatencyMs（小端，4.20 起；发送端估算延迟） |
+
+- **TCP**：头之后是**连续裸 PCM 字节流**，没有帧边界（不需要长度前缀）。
+- **UDP**：数据包 = **4 字节大端 seq** + payload；payload ≤1200B（turbo 模式 480B = 120 帧 = 2.5ms）。客户端先发 4 字节 `WFAU` 加入；服务端回 16B 格式头（每 1s 重发），6 秒无心跳移除。
+- **HTTP**：`/stream` → `Content-Type: audio/wav` + WAV 头 + PCM 流（**必须先写响应头再写流**，无 Content-Length，`Connection: close`）；`/status` → JSON；`/` → 说明页。
+- **发现**：UDP 47802 广播（`DiscoveryServer`）。
 
 ---
 
-## 4. 构建方法
+## 2. 三档 mode（v4.22 核心）
 
-### 命令行链路（发送端模块 + 旧版）
+`config.json` 的 `mode`（同时按上表写进协议头 `mode` 字节），代码在 `Config.modeCode()`：
+
+| 档 | mode 值 | byte | 传输 | 包 | 发送端 | 接收端缓冲 |
+|---|---|---|---|---|---|---|
+| ⚖ 均衡 | `balanced`（旧 `music`） | 0 | 按 `transport` 配置 | 512 帧 ≈10.7ms | 默认 | `computeBufferMs`→80 / `udpBufferMs`→80 |
+| ⚡ 极致低延迟 | `turbo`（旧 `game`） | 1 | **强制 UDP** | **120 帧 = 2.5ms（480B）** | 采集 `AudioRecord.read` 只要 120 帧（`TURBO_READ_FRAMES`）；`UdpServer.payloadBytes=480`（400 包/秒） | TCP 40ms / UDP **20ms**；**UDP seq 缺口补等长静音**（上限 1s） |
+| 🎵 极致高音质 | `hifi`（旧 `music_stable`/`stable`） | 2 | **强制 TCP** | 512 帧 | Mixer 队列 64 帧、StreamServer 每客户端队列 256 帧、**合批写（drainTo ≤32 帧）**、Nagle + SO_SNDBUF 512K；UdpServer 队列 128 | **160ms**（自适应 80–160） |
+
+- 兼容旧值：`game→1`、`music_stable/stable→2`、`music→0`（`Config.modeCode()`）。
+- 相关常量：
+  - `Mixer`：`QUEUE_FRAMES=8`（默认）/ `STABLE_QUEUE_FRAMES=64` / `STABLE_POOL_SIZE=72`（`new Mixer(queueFrames, poolSize)`）
+  - `StreamServer`：`MAX_QUEUE_FRAMES=12` / `STABLE_QUEUE_FRAMES=256` / `BATCH_MAX_FRAMES=32` / `STABLE_SEND_BUF_BYTES=512*1024`；`stable = (mode==2)`
+  - `AudioLoopbackCapture`：`TURBO_READ_FRAMES=120`、`TURBO_READ_BYTES=480`；`read(buf)` 和 `read(buf, len)`
+  - `UdpServer`：`MAX_PAYLOAD_BYTES=1200`、`TURBO_PACKET_FRAMES=120`、`SEND_QUEUE_MAX=4`、`STABLE_SEND_QUEUE_MAX=128`、`SEQ_HEADER_BYTES=4`（**别再把它和队列深度混用**）
+
+---
+
+## 3. 工作区 / 环境（沙箱特有，改动前必读）
+
+> 沙箱是 **ARM64 Ubuntu 24.04 (proot)**，好多官方工具是 **x86_64** 的 → 需要用 **qemu-x86_64** 跑。
+
+### 3.1 /workspace 布局
+
+| 路径 | 内容 |
+|---|---|
+| `/workspace/wifiaudio-github/` | **git 仓库**（对应 https://github.com/SingGoPlay/wifiaudio，`master`，浅克隆 depth=1 起步） |
+| `/workspace/release/` | 最新构建产物：`WifiAudioReceiver.apk`、`WifiAudioManager.apk`、`wifiaudio-ksu.zip`、`使用说明.txt` |
+| `/workspace/android-sdk/` | cmdline-tools、`platforms/android-35`、`android-36`、**`android-37.0`**、`build-tools/35.0.0`、**`ndk/27.2.12479018`** |
+| `/workspace/toolchain/gradle-8.13/` | Gradle 8.13（`bin/gradle`） |
+| `/workspace/toolchain/aapt2` + `aapt2.c` | **aapt2 包装器**（ARM64 可执行，内部 `exec qemu-x86_64 -L x86root …/build-tools/35.0.0/aapt2`） |
+| `/workspace/toolchain/x86root/` | x86-64 glibc rootfs（qemu 跑 aapt2 / NDK clang 用；含 libc6、libstdc++6、libgcc_s、**zlib**） |
+| `/workspace/ref-v420-apps-android-decompiled/` | v4.20 反编译源码（**历史参考，不要拿来编**） |
+| `/workspace/*.zip` | 安装包缓存（cmdtools.zip / gradle-8.13-bin.zip / ndk.zip，可删） |
+
+### 3.2 环境要点（⚠️ 别“优化”）
+
+- **qemu**：`qemu-x86_64` 需要 `QEMU_LD_PREFIX=/workspace/toolchain/x86root`（或 `-L`）。
+- **aapt2**：`apps-android/gradle.properties` 已设 `android.aapt2FromMavenOverride=/workspace/toolchain/aapt2`。**不要删**。
+- **compileSdk = 37** → 用 `platforms/android-37.0`；`gradle.properties` 有 `android.suppressUnsupportedCompileSdk=37.0`。
+  （注：miuix 0.9.0 曾强制要求 compileSdk 37；4.22 起 miuix 已被移除，但 compileSdk 37 保留）
+- **Gradle 依赖版本**：Gradle 8.13 / AGP 8.13.2 / Kotlin 2.3.20 / Compose Multiplatform 1.10.3（`compose.*` 依赖）/ androidx compose **1.10.5** / **material3 1.4.0**（4.22 UI 改用 M3 + Monet，**miuix 依赖已删**）
+- **JDK 17**（`java` / `javac`）
+- **沙箱会杀掉后台进程**：`workspace_shell` 调用一结束，子进程全被 kill →
+  **构建必须在同一次 shell 调用里同步跑完**（timeout ≤ 600）。Gradle 增量 ~40-60s，全量 ~3 分钟（能塞进去）。
+- **网络**：`apps-android/settings.gradle.kts` 里 aliyun 镜像优先（`maven.aliyun.com`）→ 别把它改成 central 优先（之前 mavenCentral TLS 常被掐）。
+  下载大文件用 `curl -C -` 续传；长时间下载分多次调用。
+- **apt 安装过的包**：`git curl python3 unzip zip ca-certificates openjdk-17-jdk-headless qemu-user gcc binutils`；
+  amd64 .deb 解到 `/workspace/toolchain/x86root`（需要 `/etc/apt/sources.list.d/amd64.sources` 指向 archive.ubuntu.com）。
+- x86_64 程序在 qemu 里**无法嵌套 exec x86_64 程序** → NDK clang 要加 **`-fintegrated-cc1`**，链接单独用 `ld.lld`。
+
+### 3.3 真机调试（MCP，手机号 `zcr521` / OnePlus PJZ110）
+
+- 设备上的路径：`/storage/emulated/0/WiFiAudio/{config.json,status.json,capture.log,service.log}`；
+  模块：`/data/adb/modules/wifiaudio/`
+- 可用 `mcp__OnePlus__zcr521_*` 工具（fs_read / shell / …）。**注意：本环境里 MCP 工具的文本结果有时只看得到「OK: …成功」看不到内容**。
+  绕过：`mcp__OnePlus__zcr521_transfer_export`（action=file, path=…）→ 返回一个 `http://<手机IP>:5322/transfer/download/<id>` 的 URL → 在 workspace 里 `curl` 下来；
+  或者用 `zcr521_shell` 先把要看的输出写进 `/storage/emulated/0/WiFiAudio/_ls.txt` 再 export。
+
+---
+
+## 4. 仓库目录
+
+```
+wifiaudio-github/
+├── PROJECT.md                     ← 本文件
+├── README.md                      ← 面向用户的功能介绍 + 版本历史
+├── CHANGES_4.18_to_4.20.md        ← 历史：4.20 逆向恢复时的变更清单（仅供参考）
+├── apps-android/                  ← 两个 Kotlin App（Gradle）
+│   ├── build.gradle.kts / settings.gradle.kts / gradle.properties
+│   ├── receiver/                  ← 接收端（Kotlin+Compose+M3）
+│   │   ├── build.gradle.kts        (versionCode 422 / "4.22")
+│   │   └── src/main/
+│   │       ├── kotlin/.../MainActivity.kt     (~850 行，全部 UI + 状态)
+│   │       ├── java/.../PlayerService.java    (播放服务：TCP/UDP 播放、PcmJitterBuffer、统计)
+│   │       ├── java/.../AudioOut.java         (AudioTrack / AAudio 两种输出)
+│   │       ├── java/.../AaudioNative.java     (AAudio JNI 声明)
+│   │       ├── java/.../{DecoderEngine,AsyncHardDecoder,SoftDecoderEngine,AacDecoder,OpusDecoder}.java  (4.18 遗留，PCM-only 下未用)
+│   │       └── jniLibs/{arm64-v8a,armeabi-v7a}/libwifiaudio_aaudio.so（+aac/opus 解码 .so）
+│   └── manager/                   ← 管理器（Kotlin+Compose+M3）
+│       ├── build.gradle.kts        (versionCode 422 / "4.22")
+│       └── src/main/kotlin/.../MainActivity.kt + java/.../RootShell.java
+├── wifiaudio/
+│   ├── server/                    ← 发送端服务（Java，app_process 跑）
+│   │   ├── build.sh               ← javac → jar → d8 → module/bin/wifiaudio.jar
+│   │   ├── src/com/wifiaudio/     ← Main, AudioLoopbackCapture, Mixer, StreamServer, UdpServer,
+│   │   │                              HttpServer, DiscoveryServer, CallCapture, Config, Status, Util, FakeContext
+│   │   └── jni/                   ← aaudio_jni.c + libwifiaudio_aaudio.so(+_v7.so)
+│   ├── module/                    ← KernelSU 模块本体（zip 的根）
+│   │   ├── customize.sh           ← 安装 + **热安装请求**（MODULE_HOT_INSTALL_REQUEST / MODULE_HOT_RUN_SCRIPT）
+│   │   ├── hotinstall.sh          ← 热安装后：服务在跑就 stop→start
+│   │   ├── service.sh             ← 开机手动模式（什么都不做）
+│   │   ├── uninstall.sh
+│   │   ├── bin/wifiaudio.sh       ← start/stop/restart/status/get/set/set-all/read-config
+│   │   ├── bin/wifiaudio.jar      ← build.sh 产物
+│   │   ├── config.conf / module.prop (v3.11/311) / sepolicy.rule / icon.png
+│   │   ├── presets/{balanced,turbo,hifi,movie}.conf
+│   │   └── webroot/index.html     ← KernelSU WebUI（三档模式、预设、状态）
+│   ├── build_module.sh            ← 打 zip → wifiaudio-ksu-v3.9.zip（文件名是历史遗留，版本看 module.prop）
+│   └── receiver/（旧版 Java 接收端，保留备用）
+├── audiotest/                     ← 旧测试 App
+├── original_artifacts/            ← 4.20 原始 zip/APK（逆向来源，别改）
+├── release/                       ← 仓库内 release（zip + 使用说明；*.apk 被 .gitignore）
+├── upload_release.sh              ← 一键发 Release（校验 versionName / 删同名资产再传 / sha256 比对）
+├── build_all.sh                   ← 老的一键脚本（用到旧 Java 接收端，基本不用）
+├── wifiaudio-manager/             ← 旧版 Java 管理器（不用）
+├── aac.aac / opus.opus / icon*.png / ksu_module_doc.*   ← 杂项/素材
+```
+
+---
+
+## 5. 关键技术实现（改之前必读）
+
+### 5.1 发送端 `wifiaudio/server`
+
+- **捕获** `AudioLoopbackCapture`：反射 `android.media.audiopolicy.AudioPolicy/AudioMix/AudioMixingRule`（scrcpy 同款）；
+  `CAPTURED_USAGES` 全 usage + `voiceCommunicationCaptureAllowed(true)`；`setRouteFlags(ROUTE_FLAG_LOOP_BACK[_RENDER])`；
+  `registerAudioPolicyStatic(policy)` **返回 0 才是成功**（⚠️ 反编译曾把判断写反 → 4.21 修过）。
+  采样率 `pcm_rate`：auto/48000/96000/192000（auto 检测设备能力），编码模式曾强制 48k。
+  `MAX_READ_FRAMES=512`（48k 时 ~10.7ms/块）；turbo 用 `read(buf, 480)`。
+- **Mixer**：捕获线程只拷贝入队（`mixLoopback`）→ 独立 `mixer-dispatch` 线程串行调用所有 `Sink.onPcm`；
+  队列 8 帧（hifi 64）+ 缓冲池（24/72 个 2048B）；满则丢最旧 + `Status.mixerDrops`；
+  ⚠️ **Sink 必须在 `onPcm` 内拷贝数据，不能保留 pcm 引用**（缓冲会回收复用）。
+  *为什么必须解耦*：Opus/Aac 的 `dequeueInputBuffer(20000)`、`UdpServer.send()` 会阻塞，跑捕获线程上会让 AudioRecord 溢出。
+- **StreamServer**（TCP 47800）：accept 后写 16B 头（`useUdp` 写入 header[13]）；每客户端 `ArrayBlockingQueue` + 发送线程；
+  `tcpClients` / `tcpQueueFrames` 进 Status；hifi=stable：队列 256、`setTcpNoDelay(false)` + `setSendBufferSize(512K)`、`drainTo` 合批写。
+- **UdpServer**（48800）：`recvLoop` 收 `WFAU` 心跳；`sendQ` + `sendLoop` 线程；`broadcast` 按 `payloadBytes` 分片（1200 / turbo 480）；
+  `nextSeq` 每目标递增；心跳线程每 1s 发格式头、6s 超时移除。
+- **HttpServer**（47801）：`/stream` → `sendStreamHeaders()`（`HTTP/1.1 200 OK` / `Content-Type: audio/wav` / `Connection: close`，**不发 Content-Length**）然后 WAV 头 + 流；
+  编码不匹配 → **409**；`/stream.aac`、`/stream.opus` 存在但 PCM-only 下用不上。
+  `SERVER_ID = "WiFiAudio/4.19"`（历史没跟着改，纯 cosmetic）。
+- **Status**：`status.json` 字段（receiver/manager 会读）：`running, sampleRate, channels, bitrate, codec, mode, transport, tcpPort/httpPort/udpPort, clients, clientsList, bytesSent, uptimeSec, ip, lastError, mixerDrops, mixerQueueFrames, mixerDispatchUs, tcpClients, tcpQueueFrames, captureLatencyMs, recordBufferFrames, encoderFrames(已无), …`
+- **Config**：读 `config.json`（`--config` 参数，默认 `/data/adb/modules/wifiaudio/config.conf` 回退 `/storage/emulated/0/WiFiAudio/config.json`）。
+  字段：`enabled, mode, local_render, transport, tcp_port, http_port, pcm_rate, capture_call, auto_off_min`。
+  `modeCode()` 返回 0/1/2（见 §2）。
+
+### 5.2 接收端 `apps-android/receiver`
+
+- **PlayerService.java**（前台服务）：
+  - 连接 → 读 16B 头 → 视 header[13] 走 TCP 或 UDP；`mode = header[12]`
+  - **TCP** → `PcmJitterBuffer`（内部类）：`ArrayDeque<byte[]>` + 队列帧数 `queuedFrames`；**预缓冲**到 `targetMs`；
+    `adaptive` 时按欠载驱动调 target；**漂移伺服**：水位 > target+40ms 连续 2s → `dropSamples(rate/200)`（5ms）；
+    `droppedFrames` / `underruns` / `currentMs` 等统计；`playLoop` 从 `pollChunk()` 取块 → `out.writePcmBytes`（AAudio）或 `sink.writePcm`（AudioTrack 阻塞节流）。
+  - **UDP**：`TreeMap<Long, byte[]> jitter`，按 seq 排；`queuedMs` 水位；`targetMs` 收缩/回升；**4.22 补静音**：`seq > lastSeq+1` → 写 `missing * frame.length` 字节 0（≤1s）。
+  - 缓冲档位：`computeBufferMs(buffer, mode)` / `udpBufferMs(buffer, mode)`：`low`→40/20、`high`→160/160、**mode1(turbo)**→40/20、**mode2(hifi)**→160/160、否则 80。
+  - **AAudio（4.22 修过）**：`aaudio_jni.c` 的 capacity 从 `rate*(bufferMs+200)/1000`（默认 280ms → AAudio 自动涨到 180ms）**钳到 20–80ms**；`setBufferSizeInFrames(burst*4)` 保留返回值并 logcat tag `AaudioJNI`；
+    Java 侧：AAudio 路径 `underruns` 只在 `outBufferMs() <= 2` 时计（且边沿计数），自适应/漂移伺服用 `queuedMs + outBufferMs()` 总水位；AudioTrack 路径保持原逻辑。
+  - 其它坑：`AudioOut.writePcmBytes` 传的**帧数**必须是「采样数/声道数」；STATS/STATE 走 **StateListener 内存回调**（广播收不到）；`EXTRA_TRANSPORT` 固定 `auto`；URL 支持 `host` / `host:port` / `http://host:port/path`。
+- **MainActivity.kt**（4.22 UI）：**Material 3**（`androidx.compose.material3.*`，`MaterialTheme(colorScheme=…)`；`MaterialExpressiveTheme` 在此 material3 构建里是 internal，用不了）；
+  主题三态 `theme_mode`（`system` 默认 / `light` / `dark`，Preference 存 `wifiaudio_receiver_prefs` 之类）→ `dynamicDarkColorScheme/dynamicLightColorScheme`（API 31+，Monet 动态取色）否则 `darkColorScheme()/lightColorScheme()`；
+  右上角按钮 🔄/☀️/🌙 循环切换。
+
+### 5.3 管理器 `apps-android/manager`
+
+- `RootShell.java`：`su` + base64 交互；`readConfig()/writeConfig()/service(start|stop|restart)/readStatus()/readFileBase64(log)`。
+- 配置读写走 `wifiaudio.sh`（set-all 写 config.json）。
+- UI（4.22）：Material 3 + 同款三态主题 + Monet；仪表盘（IP/格式/采样率/比特率/模式-传输/端口/连接数/分发丢帧）；
+  「🔊 音频设置」采样率 / 本地声音 / 蜂窝通话捕获；「🌐 模式与网络」**模式三选**（⚖均衡 / ⚡极致低延迟 / 🎵极致高音质）+ 传输协议（仅均衡生效）+ 端口；
+  保存配置、服务日志、重启服务、更新检测横幅。
+  ⚠️ `config 修改必须用 setCfg()`（JSONObject 原地改不触发 Compose 重组）。
+
+### 5.4 模块（`wifiaudio/module/`）
+
+- **纯 KernelSU 形态**（4.21 起）：没有 `META-INF/update-binary`、没有 `install.sh`、没有 `common/`（`service.sh` 在根）。
+- `customize.sh`（KSU installer 会 source）：`set_perm_recursive` + 权限；若 `KSU_HAS_HOT_INSTALL=true` → `export MODULE_HOT_INSTALL_REQUEST=true` + `export MODULE_HOT_RUN_SCRIPT=hotinstall.sh` ⇒ **KSU 会立即替换模块目录并执行 hotinstall.sh（不用重启）**。
+- `hotinstall.sh`：读 `/storage/emulated/0/WiFiAudio/capture.pid`，若在跑 → `wifiaudio.sh stop` → sleep 1 → `start`（start 是 `setsid nohup app_process … &`，很快返回）；没在跑就什么都不做。
+- `service.sh`：**纯手动模式**——开机不启动任何进程。
+- `bin/wifiaudio.sh`：`start|stop|restart|status|get|set|set-all|read-config`；
+  `start` 要先 `enabled=1`；`/system/bin/app_process -Djava.class.path=$JAR /system/bin --nice-name=wifiaudio-capture com.wifiaudio.Main --config $CONFIG`。
+- `presets/`：`balanced.conf / turbo.conf / hifi.conf / movie.conf`（WebUI 的系统预设）。
+- `webroot/index.html`：KernelSU WebUI（三档模式按钮、传输协议、采样率等、状态、预设）。
+- `sepolicy.rule`、`uninstall.sh`。
+
+---
+
+## 6. 构建（精确命令）
+
+> 全部在 `/workspace/wifiaudio-github` 下；**一条 shell 调用里同步跑完**。
+
 ```bash
-bash /workspace/build_all.sh          # 全量（模块 zip + 旧接收端 + 旧管理器）
-cd /workspace/wifiaudio/server && bash build.sh      # 仅 server jar
-cd /workspace/wifiaudio && bash build_module.sh      # 仅模块 zip
-```
-产物 → `wifiaudio/build/`、`wifiaudio-manager/build/`、`tone/build/`；**构建完手动 cp 到 `/workspace/release/`**。
+# ① 发送端 jar（javac → jar → d8 → module/bin/wifiaudio.jar）
+cd /workspace/wifiaudio-github/wifiaudio/server && bash build.sh
 
-### Gradle 链路（新版 Kotlin App）
-```bash
-cd /workspace/apps-android
-/workspace/toolchain/gradle-8.13/bin/gradle :receiver:assembleRelease :manager:assembleRelease -x lintVitalRelease
-# 产物: apps-android/{receiver,manager}/build/outputs/apk/release/*-release.apk → cp 到 release/
-```
+# ② 模块 zip（→ wifiaudio/wifiaudio-ksu-v3.9.zip；文件名历史遗留）
+cd /workspace/wifiaudio-github/wifiaudio && bash build_module.sh
 
-### ⚠️ 构建环境硬性要求（沙箱特有，勿改）
-- **aapt2 是 x86_64 二进制，沙箱是 ARM64**：必须用 ELF wrapper `/workspace/toolchain/aapt2`（C 编译，内部 exec qemu + 真 aapt2）。`gradle.properties` 已配置 `android.aapt2FromMavenOverride=/workspace/toolchain/aapt2`
-- **miuix 要求 compileSdk 37**：沙箱伪造了 `/workspace/android-sdk/platforms/android-37.0`（基于官方 android-36 复制改 ApiLevel），`gradle.properties` 有 `android.suppressUnsupportedCompileSdk=37.0`
-- 依赖版本锁定：**Gradle 8.13 + AGP 8.13.2 + Kotlin 2.3.20 + Compose Multiplatform 1.10.3 + miuix 0.9.0 + material3（仅 Dropdown 已移除，可去掉）**
-- 构建时用 `nohup ... &` 后台跑 + 轮询日志（沙箱前台长命令会被终止）；**/tmp 会被清理**，一切工具放 /workspace
-- ⚠️ 实测（2026-09）：沙箱 proot 带 `--kill-on-exit`，**shell 调用一结束，nohup 后台进程（含 Gradle Daemon）会被连坐杀掉**。正确姿势：在**单次 shell 调用内同步跑完构建**（`timeout=600`），Gradle 增量构建约 40s 即可完成
+# ③ 两个 App（Gradle）
+export ANDROID_HOME=/workspace/android-sdk
+cd /workspace/wifiaudio-github/apps-android && \
+  /workspace/toolchain/gradle-8.13/bin/gradle :receiver:assembleRelease :manager:assembleRelease \
+  -x lintVitalRelease --console=plain
+# 产物: apps-android/{receiver,manager}/build/outputs/apk/release/*-release.apk
 
-### JNI 软解库重新编译（改 aaudio_jni.c 等后）
-```bash
-NDK=/workspace/toolchain/android-ndk-r27c
-BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
-# arm64: clang --target=aarch64-linux-android26 -c + ld.lld -m aarch64linux -shared
-# v7:   clang --target=armv7a-linux-androideabi26 -c + ld.lld -m armelf_linux_eabi -shared
-# 产物 cp 到 apps-android/receiver/src/main/jniLibs/{arm64-v8a,armeabi-v7a}/ 和 wifiaudio/server/jni/
-# 源码在 wifiaudio/server/jni/aaudio_jni.c
+# ④ 收集到 /workspace/release/
+cd /workspace/wifiaudio-github && \
+  cp apps-android/receiver/build/outputs/apk/release/receiver-release.apk /workspace/release/WifiAudioReceiver.apk && \
+  cp apps-android/manager/build/outputs/apk/release/manager-release.apk   /workspace/release/WifiAudioManager.apk && \
+  cp wifiaudio/wifiaudio-ksu-v3.9.zip /workspace/release/wifiaudio-ksu.zip
 ```
 
----
+校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='422' versionName='4.22'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
 
-## 5. 发布（GitHub）
-
-- 仓库：**https://github.com/SingGoPlay/wifiaudio**（公开）
-- 本地副本：`/workspace/wifiaudio-github/`（git remote 已配好，含 token）
-- 更新检测：App 启动时查 `releases/latest` 的 tag_name 对比自身 versionName（**三端版本号必须统一**，当前 4.21/421）
-- 发布新版本：
-```bash
-cd /workspace/wifiaudio-github
-# 1. 同步代码: tar 复制 /workspace 相关目录到副本（排除 build/.gradle/*.keystore）
-# 2. git add -A && git commit && git push
-# 3. GH_TOKEN=xxx ./upload_release.sh v4.21 "说明"   （打 tag + 建 Release + 上传 release/ 4 个产物）
-```
-
----
-
-## 6. 关键技术实现（改动前必读）
-
-### 发送端
-- **捕获**：`AudioLoopbackCapture.java` 反射 `AudioPolicy`/`AudioMix`/`AudioMixingRule`（scrcpy 同款，root 全 usage + VoIP），`MAX_READ_FRAMES=512`（48k 时 ~10.7ms/块）
-- **采样率**：`pcm_rate` 配置 auto/48000/96000/192000，auto=检测设备输出能力（48k 系列）；编码模式强制 48k
-- **UDP 常开**：三个服务器始终启动（TCP/UDP/HTTP），UDP 客户端计数已同步 `Status.clients`
-- **StreamServer header[13]** = `useUdp ? 1 : 0`（反映发射端实际传输配置，接收端 auto 跟随）
-- **Mixer（v4.18 已线程解耦，别再改回同步分发）**：捕获线程只做「拷贝一帧 → 入队」；独立 `mixer-dispatch` 线程串行调用各 `Sink.onPcm`。队列 20 帧（满则丢最旧 + `Status.mixerDrops` 计数，绝不阻塞生产者），帧缓冲池复用。**为什么必须解耦**：`OpusEncoder`/`AacEncoder` 里 `codec.dequeueInputBuffer(20000)` 每帧最长阻塞 20ms，`UdpServer.send()` 发送缓冲满时也阻塞——跑在捕获线程上会让 `AudioRecord` 内部缓冲溢出（爆音/断续）。通话帧与回环帧现统一走同一分发线程（原先并发调用 Sink 的竞态也一并消除）。⚠️ **Sink 实现必须在 `onPcm` 内完成拷贝**，不得保留 `pcm` 引用（缓冲会回收复用）
-- **HttpServer 响应头**（v4.18 修过的坑）：三段流 `/stream`、`/stream.aac`、`/stream.opus` **必须先写 HTTP 响应头再写流数据**——`/stream` 要 `Content-Type: audio/wav`，且实时流长度未知，**不发 Content-Length**、只发 `Connection: close`（close-delimited，VLC/ffplay/浏览器通用）。早期版本直接把 `RIFF` WAV 头当正文写出，VLC 收不到 HTTP 头直接判定非 HTTP 流、无法识别。编码不匹配时返回 **409** + 纯文本提示，不要返回一个没有数据的空流让播放器干等
-
-### 接收端（apps-android/receiver）
-- **PcmJitterBuffer**（PlayerService 内部类）：网络线程入队 + 播放线程按 AudioTrack/AAudio 阻塞节流；预缓冲；**欠载驱动自适应**（3 秒内有欠载才加深，TCP 攒包不误判）；漂移伺服（水位持续偏高丢 5ms）；`currentMs = 队列 + 输出缓冲`
-- **AAudio**（JNI）：exclusive + burst×4 缓冲 + write 循环写完 + **采样率校验**（实际≠请求立即回退 AudioTrack）
-- **已知修过的坑**（别再犯）：`AudioOut.writePcmBytes` 传**帧数**必须是 `采样数/声道数`（stereo 传错会电音）；STATS/STATE 事件走 **StateListener 内存回调**（广播收不到，UI 用回调）
-- **协议**：`EXTRA_TRANSPORT` 固定 `"auto"`（跟随发射端），传输控件已删除
-- **URL 解析**：IP 输入支持 `host` / `host:port` / `http://host:port/path`（端口转发/公网穿透场景）
-
-### 管理器（apps-android/manager）
-- **RootShell.java**：`su` + base64 交互（writeConfig 用 `wifiaudio.sh set-all`）
-- **config 修改必须用 `setCfg()`**（JSONObject 内部修改不触发 Compose 重组，需重新赋值）
-- 开关「启用广播」= 写配置 + `wifiaudio.sh start/stop` 联动
-- 状态轮询 3 秒（`refreshStatus()`）；`status.json` 含 sampleRate/bitrate/httpPort/clients 等
-
-### 模块脚本
-- **手动模式**：`service.sh` 开机不启动任何进程、不读配置（纯手动唤起）
-- `wifiaudio.sh`：start/stop/restart/status/get/set/set-all/read-config；默认配置含 `enabled=0`（零进程）
-
----
-
-## 7. 配置文件
-
-- 发送端配置：`/storage/emulated/0/WiFiAudio/config.json`（enabled/mode/transport/codec/pcm_rate/端口等）
-- 状态：同目录 `status.json`、日志 `capture.log`、PID `capture.pid`
-- 端口：TCP 47800 / UDP 48800（=TCP+1000）/ HTTP 47801
-
----
-
-## 8. 已知待办 / 可优化方向（按性价比）
-
-1. ~~**Mixer 线程解耦**~~ ✅ **v4.18 已完成**（捕获线程只入队，独立 `mixer-dispatch` 线程分发；溢出丢最旧 + `mixerDrops` 计数）
-2. **丢帧 Crossfade**：PcmJitterBuffer 丢帧衔接处 2-3ms 交叉淡化，消除咔哒
-3. ~~**对象池**~~ ✅ **v4.18 已完成**（Mixer 帧缓冲池复用，不再每帧 `new byte[]`；Sink 侧每客户端拷贝仍在，可继续优化）
-4. TCP 音乐模式攒批 write（低成本，减少 write 次数）
-5. 已评估**不做**的：SOX 变速重采样（漂移极小）、PCM 双发 FEC（带宽翻倍不值）、接收端采样率反馈（现代设备 48k 直通为主）
-
----
-
-## 9. 常见操作（真机）
+### JNI 重新编译（改 `wifiaudio/server/jni/aaudio_jni.c` 后）
 
 ```bash
-# 查看发送端进程/状态
-ps -A | grep wifiaudio
-cat /storage/emulated/0/WiFiAudio/status.json
-# 手动启停
-su -c "sh /data/adb/modules/wifiaudio/bin/wifiaudio.sh start|stop|restart|status"
-# VLC 播放
-http://<发送端IP>:47801/stream
+BIN=/workspace/android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
+SYS=/workspace/android-sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+export QEMU_LD_PREFIX=/workspace/toolchain/x86root
+cd /workspace/wifiaudio-github/wifiaudio/server/jni
+
+# arm64
+qemu-x86_64 $BIN/clang --target=aarch64-linux-android26 -O2 -fPIC -c -fintegrated-cc1 \
+    aaudio_jni.c -o /tmp/aaudio_arm64.o
+qemu-x86_64 $BIN/ld.lld -m aarch64linux -shared -o /tmp/libwifiaudio_aaudio.so \
+    /tmp/aaudio_arm64.o -L$SYS/usr/lib/aarch64-linux-android/26 -laaudio -llog -lc -lm -ldl
+# ⚠️ 必须带 -llog -lc -lm -ldl（手动 ld.lld 不会自动加）：
+#   4.22 的 aaudio_jni.c 用到了 __android_log_print，缺 -llog 会导致 dlopen
+#   "cannot locate symbol __android_log_print"；缺 -lc 则 "cannot locate symbol calloc"。
+#   两者都会让 System.loadLibrary 失败 → AaudioNative.open 抛 UnsatisfiedLinkError → 连接后闪退。
+
+# armv7
+qemu-x86_64 $BIN/clang --target=armv7a-linux-androideabi26 -O2 -fPIC -c -fintegrated-cc1 \
+    aaudio_jni.c -o /tmp/aaudio_armv7.o
+qemu-x86_64 $BIN/ld.lld -m armelf_linux_eabi -shared -o /tmp/libwifiaudio_aaudio_v7.so \
+    /tmp/aaudio_armv7.o -L$SYS/usr/lib/arm-linux-androideabi/26 -laaudio -llog -lc -lm -ldl
+
+# 拷到各处
+cp /tmp/libwifiaudio_aaudio.so    wifiaudio/server/jni/libwifiaudio_aaudio.so
+cp /tmp/libwifiaudio_aaudio_v7.so wifiaudio/server/jni/libwifiaudio_aaudio_v7.so
+cp /tmp/libwifiaudio_aaudio.so    apps-android/receiver/src/main/jniLibs/arm64-v8a/libwifiaudio_aaudio.so
+cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi-v7a/libwifiaudio_aaudio.so
 ```
+⚠️ **必须** `-fintegrated-cc1`（qemu 下 clang 不能 exec `clang-18 -cc1`）；链接单独用 `ld.lld`。
+（x86_64 rootfs 里要有 libz1g，否则 clang 起不来。）
 
 ---
 
-## 10. 给新 AI 的提醒
+## 7. 版本号 & 发布
 
-1. **先读本文件 + `wifiaudio/docs/README.md` + 目标模块源码**再动手
-2. **构建环境是沙箱特制的**：aapt2 wrapper、伪造 android-37.0、Gradle 路径、后台构建模式——不要"优化"这些配置
-3. **协议/版本号/三端一致性**是踩过坑的：传输跟随发射端、三端统一版本、事件走内存回调
-4. 用户会用真机验证；改完构建后把 APK/zip 放进 `/workspace/release/` 并告知用户
-5. 有 95% 把握再动工，没把握先问
+### 改版本号要动的地方（App 端统一！）
+
+- `apps-android/receiver/build.gradle.kts` → `versionCode = 422` / `versionName = "4.22"`
+- `apps-android/manager/build.gradle.kts` → 同上
+- `wifiaudio/module/module.prop` → `version=v3.11` / `versionCode=311`（独立版本线）
+- `PROJECT.md`、`README.md`（版本历史）、`release/使用说明.txt`、`upload_release.sh` 默认 TAG
+- ⚠️ App 启动时会拿 `releases/latest` 的 tag_name 和自身 versionName 比 → **接收端/管理器必须一致**
+
+### 发布（GitHub）
+
+- 仓库：https://github.com/SingGoPlay/wifiaudio （公开）
+- 本地是 `orange`/token 的 remote（**token 不入库、不写进文件，找用户要**）
+- 流程：
+  ```bash
+  cd /workspace/wifiaudio-github
+  # 0. 把 /workspace/release 的 4 个产物放回仓库 release/（upload_release.sh 从 repo 的 release/ 取）
+  cp /workspace/release/*.apk /workspace/release/wifiaudio-ksu.zip release/ && cp /workspace/release/使用说明.txt release/
+  git add -A && git commit -m "v4.22: ..."
+  git push origin master
+  QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
+  ```
+- `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
+- 当前已发布：**v4.21**；**v4.22 还没 commit / 还没 push**（用户明确说“先别发 github”）。
+
+---
+
+## 8. 已知问题 / 待办
+
+1. **v4.22 未提交未发布**（工作区 ~29 个 modified 文件）。
+2. **4.20 的 UI 功能没搬回 4.18 Kotlin 源码**：诊断面板、延迟分解、连接预设、内置测试音、AAudio 容错回退等（`CHANGES_4.18_to_4.20.md` 里有清单）。
+3. **turbo / hifi 与 AAudio 修改都没真机验证**（4.22 构建完成后没上机）。AAudio 原生库链接问题已在 2026-12-17 修复并本机验证（见下）。
+4. 4.22 换 M3 后：Hero 卡 `cardColors(containerColor=…)` 没显式给 contentColor，某些文字对比度可能要调。
+5. 历史遗留：丢帧 crossfade；`HttpServer.SERVER_ID` 还是 4.19。
+   - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
+   - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
+   - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+6. 想做的方向：液态玻璃（Mochi / Haze 模糊）、更多 M3 Expressive 细节。
+
+---
+
+## 9. 给新 AI 的提醒
+
+1. 先读本文件 → 目标模块源码 → 再动手。
+2. 沙箱特制（qemu / aapt2 wrapper / android-37.0 / Gradle 路径 / 同步构建）——**别动**。
+3. **协议 / 三端版本号一致性 / 三档 mode 码** 都是踩过坑的，改前先确认。
+4. 改完 **构建** → 产物放 `/workspace/release/` → 告知用户 → 用户真机验证。
+5. 有 95% 把握再动工，没把握先问；**不要随意重构**。
+6. 别忘了：**v4.22 目前只是本地改动**，是否提交/发布听用户的。

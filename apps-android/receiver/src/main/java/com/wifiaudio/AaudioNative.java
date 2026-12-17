@@ -4,12 +4,20 @@ package com.wifiaudio;
  * AAudio 低延迟输出 JNI（NDK）。
  */
 public final class AaudioNative {
+    private static boolean loaded = false;
     static {
         try {
             System.loadLibrary("wifiaudio_aaudio");
+            loaded = true;
         } catch (Throwable t) {
+            loaded = false;
             android.util.Log.e("Aaudio", "loadLibrary failed: " + t);
         }
+    }
+
+    /** 原生库是否加载成功（失败时调用方应回退 AudioTrack，避免 UnsatisfiedLinkError 崩溃） */
+    public static boolean isLoaded() {
+        return loaded;
     }
 
     /** 打开播放流；失败返回 0 */

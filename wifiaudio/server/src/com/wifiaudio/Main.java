@@ -46,15 +46,16 @@ public final class Main {
             System.exit(1);
             return;
         }
-        boolean zUseUdp = config.useUdp();
-        boolean zGameMode = config.gameMode();
-        boolean zStableMode = config.stableMode();
-        // v4.21 音乐模式（稳定优先）：Mixer 分发队列 8→64 帧（≈683ms），先别丢帧再说
-        final Mixer mixer = zStableMode
+        // v4.22 三档模式：0=balanced 1=turbo(极致低延迟) 2=hifi(极致高音质)
+        //   turbo → 强制 UDP + 2.5ms 小包（480B）；hifi → 强制 TCP + 大队列/合批写；
+        //   balanced → 沿用 transport 配置。
+        final int iModeCode = config.modeCode();
+        final boolean zTurbo = iModeCode == 1;
+        final boolean zHifi = iModeCode == 2;
+        boolean zUseUdp = zTurbo || (!zHifi && config.useUdp());
+        final Mixer mixer = zHifi
                 ? new Mixer(Mixer.STABLE_QUEUE_FRAMES, Mixer.STABLE_POOL_SIZE)
                 : new Mixer();
-        // 协议头 mode 字节：0=music 1=game 2=music_stable（老接收端把 2 当 music 处理，兼容）
-        final int iModeCode = zStableMode ? 2 : (zGameMode ? 1 : 0);
         final AudioLoopbackCapture audioLoopbackCapture = new AudioLoopbackCapture(config.localRender());
         final int iPcmRate = config.pcmRate();
         StringBuilder sb = new StringBuilder("step2/5: AudioPolicy loopback capture start (targetRate=");
@@ -123,7 +124,7 @@ public final class Main {
             Status.tcpPort = config.tcpPort();
             Status.httpPort = config.httpPort();
             Status.udpPort = config.tcpPort() + UdpServer.UDP_PORT_OFFSET;
-            Status.mode = zStableMode ? "music_stable" : (zGameMode ? "game" : "music");
+            Status.mode = zTurbo ? "turbo" : (zHifi ? "hifi" : "balanced");
             Status.transport = zUseUdp ? "udp" : "tcp";
             Util.log("Main", "step3 done");
             final DiscoveryServer discoveryServer = new DiscoveryServer(config.tcpPort());
@@ -163,11 +164,12 @@ public final class Main {
                 Util.log("Main", "自动关闭已设置: " + iAutoOffMinutes + " 分钟后停止");
             }
             final byte[] bArr = new byte[AudioLoopbackCapture.MAX_READ_BYTES];
+            final int iReadBytes = zTurbo ? AudioLoopbackCapture.TURBO_READ_BYTES : AudioLoopbackCapture.MAX_READ_BYTES;
             new Thread(new Runnable() { // from class: com.wifiaudio.Main.4
                 @Override // java.lang.Runnable
                 public void run() {
                     while (Status.running) {
-                        int i3 = audioLoopbackCapture.read(bArr);
+                        int i3 = audioLoopbackCapture.read(bArr, iReadBytes);
                         if (i3 < 0) {
                             Util.log("Main", "loopback read ended");
                             return;

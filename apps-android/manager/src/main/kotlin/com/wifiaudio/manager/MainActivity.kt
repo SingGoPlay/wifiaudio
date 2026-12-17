@@ -28,14 +28,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
+import android.os.Build
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.platform.LocalContext
 
 /**
  * WiFiAudio 管理器 v4.0 —— Kotlin + Compose + miuix 重构
@@ -50,7 +56,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("wifiaudio_manager_prefs", MODE_PRIVATE)
         setContent {
-            App(this)
+            App(this, prefs)
         }
         checkRootAndNotify()
     }
@@ -78,15 +84,31 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun App(activity: ComponentActivity) {
-    val controller = remember { ThemeController() }
-    MiuixTheme(controller = controller) {
-        MainScreen(activity)
+fun App(activity: ComponentActivity, prefs: SharedPreferences) {
+    // 主题模式三态：system（默认，跟随系统）/ light / dark
+    val themeMode = remember { mutableStateOf(prefs.getString("theme_mode", null) ?: "system") }
+    val dark = when (themeMode.value) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()   // 系统切换深浅色时自动重组
+    }
+    // Material 3 Expressive + Monet 动态取色（API 31+）；三态：system / light / dark
+    val ctx = LocalContext.current
+    val dynamic = Build.VERSION.SDK_INT >= 31
+    val scheme = when (themeMode.value) {
+        "dark" -> if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme()
+        "light" -> if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme()
+        else -> if (dark) (if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme())
+                else (if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme())
+    }
+    MaterialTheme(colorScheme = scheme) {
+        MainScreen(activity, prefs, themeMode, dark)
     }
 }
 
 @Composable
-private fun MainScreen(activity: ComponentActivity) {
+private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences,
+                       themeMode: MutableState<String>, dark: Boolean) {
     val scope = rememberCoroutineScope()
     // 配置
     var config by remember { mutableStateOf(loadConfig()) }
@@ -100,7 +122,7 @@ private fun MainScreen(activity: ComponentActivity) {
     var stPort by remember { mutableStateOf("—") }
     var stHttpUrl by remember { mutableStateOf("—") }
     var stClients by remember { mutableStateOf(0) }
-    var stFrames by remember { mutableStateOf(0L) }
+    var stDrops by remember { mutableStateOf(0L) }
     var stErr by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf("") }
@@ -129,10 +151,16 @@ private fun MainScreen(activity: ComponentActivity) {
         stRate = if (r > 0) (r / 1000).toString() + " kHz" else "—"
         val b = st.optLong("bitrate", 0)
         stBitrate = if (b >= 1000000) String.format("%.1f Mbps", b / 1000000.0) else if (b > 0) (b / 1000).toString() + " kbps" else "—"
-        stMode = st.optString("mode", "—") + " / " + st.optString("transport", "—").uppercase()
+        val mn = when (st.optString("mode", "")) {
+            "turbo" -> "⚡ 极致低延迟"
+            "hifi" -> "🎵 极致高音质"
+            "balanced" -> "⚖ 均衡"
+            else -> st.optString("mode", "—")
+        }
+        stMode = mn + " / " + st.optString("transport", "—").uppercase()
         stPort = "T" + st.optInt("tcpPort", 47800) + " U" + st.optInt("udpPort", 48800) + " H" + st.optInt("httpPort", 47801)
         stClients = st.optInt("clients", 0)
-        stFrames = st.optLong("encoderFrames", 0)
+        stDrops = st.optLong("mixerDrops", 0)
         stErr = st.optString("lastError", "")
         stHttpUrl = "http://" + st.optString("ip", "—") + ":" + st.optInt("httpPort", 47801) + "/stream"
     }
@@ -150,15 +178,31 @@ private fun MainScreen(activity: ComponentActivity) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isSystemInDarkTheme()) Color(0xFF242424) else Color(0xFFF7F7F7))
+            .background(if (dark) Color(0xFF242424) else Color(0xFFF7F7F7))
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
         // ===== 更新提示横幅（仪表盘上方） =====
         UpdateBanner(updateTag, activity)
 
-        Text(text = "🎛️ WiFiAudio 管理器", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(text = "root 直连配置（Kotlin + miuix）", fontSize = 12.sp, color = Color(0xFF8C93B0), modifier = Modifier.padding(bottom = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "🎛️ WiFiAudio 管理器", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(text = "root 直连配置", fontSize = 12.sp, color = Color(0xFF8C93B0))
+            }
+            Card(onClick = {
+                // 主题三态循环：跟随系统 → 浅色 → 深色 → 跟随系统
+                val next = when (themeMode.value) { "system" -> "light"; "light" -> "dark"; else -> "system" }
+                themeMode.value = next
+                prefs.edit().putString("theme_mode", next).apply()
+            }, modifier = Modifier.padding(0.dp)) {
+                Text(
+                    text = when (themeMode.value) { "system" -> "🔄"; "light" -> "☀️"; else -> "🌙" },
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
 
         // ===== 状态卡 =====
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -174,8 +218,8 @@ private fun MainScreen(activity: ComponentActivity) {
                     // 重启服务按钮（Card 自绘，避免 miuix Button 默认内边距截断文字）
                     Card(
                         onClick = { scope.launch { RootShell.service("restart"); toast = "已重启服务" } },
-                        colors = CardDefaults.defaultColors(color = Color(0xFF3482FF)),
-                        cornerRadius = 14.dp
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF3482FF)),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
                             text = "↻ 重启服务",
@@ -190,7 +234,7 @@ private fun MainScreen(activity: ComponentActivity) {
                 // 仪表盘网格 2×4
                 Row {
                     ManagerStat("IP", stIp, Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("编码", stCodec, Modifier.weight(1f).padding(start = 4.dp))
+                    ManagerStat("格式", stCodec, Modifier.weight(1f).padding(start = 4.dp))
                 }
                 Spacer(Modifier.height(8.dp))
                 Row {
@@ -205,7 +249,7 @@ private fun MainScreen(activity: ComponentActivity) {
                 Spacer(Modifier.height(8.dp))
                 Row {
                     ManagerStat("连接数", stClients.toString(), Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("编码输出", stFrames.toString(), Modifier.weight(1f).padding(start = 4.dp))
+                    ManagerStat("分发丢帧", stDrops.toString(), Modifier.weight(1f).padding(start = 4.dp))
                 }
                 if (stHttpUrl != "—" && stHttpUrl.isNotBlank()) {
                     Text(
@@ -252,24 +296,12 @@ private fun MainScreen(activity: ComponentActivity) {
                 Spacer(Modifier.height(8.dp))
 
                 MiuixDropdown(
-                    label = "编码方式",
-                    options = listOf("PCM 原始", "OPUS 压缩", "AAC 压缩"),
-                    selected = when (config.optString("codec", "pcm")) { "opus" -> 1; "aac" -> 2; else -> 0 },
-                    onSelect = { setCfg("codec", arrayOf("pcm", "opus", "aac")[it]) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                MiuixDropdown(
-                    label = "PCM 采样率（仅 PCM 模式）",
+                    label = "采样率",
                     options = listOf("自动（跟随设备）", "48 kHz", "96 kHz", "192 kHz"),
                     selected = when (config.optString("pcm_rate", "auto")) { "48000" -> 1; "96000" -> 2; "192000" -> 3; else -> 0 },
                     onSelect = { setCfg("pcm_rate", arrayOf("auto", "48000", "96000", "192000")[it]) },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row {
-                    ConfigField("OPUS 码率 kbps", config.optString("opus_bitrate", "128"), Modifier.weight(1f)) { setCfg("opus_bitrate", it.toIntOrNull() ?: 128) }
-                    Spacer(Modifier.width(8.dp))
-                    ConfigField("AAC 码率 kbps", config.optString("aac_bitrate", "192"), Modifier.weight(1f)) { setCfg("aac_bitrate", it.toIntOrNull() ?: 192) }
-                }
                 MiuixDropdown(
                     label = "本地声音",
                     options = listOf("本地静音（声音只走 WiFi）", "本地照常出声"),
@@ -294,17 +326,17 @@ private fun MainScreen(activity: ComponentActivity) {
                 Spacer(Modifier.height(8.dp))
                 MiuixDropdown(
                     label = "模式",
-                    options = listOf("🎵 音乐（默认）", "🎮 游戏（低延迟）", "🛡 音乐模式（稳定优先）"),
-                    selected = when (config.optString("mode", "music")) {
-                        "game" -> 1
-                        "music_stable", "stable" -> 2
+                    options = listOf("⚖ 均衡（默认）", "⚡ 极致低延迟（UDP 小包）", "🎵 极致高音质（TCP 大缓冲）"),
+                    selected = when (config.optString("mode", "balanced")) {
+                        "turbo", "game" -> 1
+                        "hifi", "music_stable", "stable" -> 2
                         else -> 0
                     },
-                    onSelect = { setCfg("mode", listOf("music", "game", "music_stable")[it]) },
+                    onSelect = { setCfg("mode", listOf("balanced", "turbo", "hifi")[it]) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 MiuixDropdown(
-                    label = "传输协议",
+                    label = "传输协议（仅均衡模式生效）",
                     options = listOf("TCP（稳定）", "UDP（低延迟）"),
                     selected = if (config.optString("transport") == "udp") 1 else 0,
                     onSelect = { setCfg("transport", if (it == 1) "udp" else "tcp") },
@@ -323,7 +355,7 @@ private fun MainScreen(activity: ComponentActivity) {
                         toast = "配置已保存"
                     },
                     modifier = Modifier.fillMaxWidth().height(46.dp),
-                    cornerRadius = 16.dp
+                    shape = RoundedCornerShape(16.dp)
                 ) {
                     Text("保存配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
@@ -470,7 +502,7 @@ private fun UpdateBanner(tag: String, ctx: Context) {
     if (tag.isEmpty()) return
     Card(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = Color(0xFFEAF2FF))
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -490,7 +522,7 @@ private fun UpdateBanner(tag: String, ctx: Context) {
                     } catch (_: Throwable) {
                     }
                 },
-                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(color = Color(0xFF3482FF))
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF3482FF))
             ) {
                 Text(
                     text = "去下载",

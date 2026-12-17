@@ -16,10 +16,13 @@ public final class UdpServer implements Mixer.Sink {
     private static final long HEARTBEAT_TIMEOUT_MS = 6000;
     private static final byte[] MAGIC = {87, 70, 65, 85};
     private static final int MAX_PAYLOAD_BYTES = 1200;
+    /** v4.22 turbo：每包 2.5ms（120 帧）= 480B @48k/2ch */
+    private static final int TURBO_PACKET_FRAMES = 120;
     private static final int SEQ_HEADER_BYTES = 4;      // 每包 4 字节大端 seq（不是队列深度！）
     private static final int SEND_QUEUE_MAX = 4;
     private static final int STABLE_SEND_QUEUE_MAX = 128; // v4.21 音乐模式发送队列
     private final int sendQueueMax;
+    private final int payloadBytes;
     public static final int UDP_PORT_OFFSET = 1000;
     private final int channels;
     private Thread hbThread;
@@ -43,6 +46,7 @@ public final class UdpServer implements Mixer.Sink {
         this.channels = i3;
         this.mode = i4;
         this.sendQueueMax = i4 == 2 ? STABLE_SEND_QUEUE_MAX : SEND_QUEUE_MAX;
+        this.payloadBytes = i4 == 1 ? TURBO_PACKET_FRAMES * i3 * 2 : MAX_PAYLOAD_BYTES;
     }
 
     public int getPort() {
@@ -215,12 +219,12 @@ public final class UdpServer implements Mixer.Sink {
     }
 
     private void broadcast(byte[] bArr, int i) {
-        if (i <= MAX_PAYLOAD_BYTES) {
+        if (i <= this.payloadBytes) {
             broadcastChunk(bArr, 0, i);
             return;
         }
         int i2 = this.channels * 2;
-        int iMax = Math.max(i2, (MAX_PAYLOAD_BYTES / i2) * i2);
+        int iMax = Math.max(i2, (this.payloadBytes / i2) * i2);
         for (int i3 = 0; i3 < i; i3 += iMax) {
             broadcastChunk(bArr, i3, Math.min(iMax, i - i3));
         }

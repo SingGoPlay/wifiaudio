@@ -30,8 +30,7 @@
 release/
 ├── wifiaudio-ksu.zip          ← KernelSU/Magisk 模块（发送端）
 ├── WifiAudioReceiver.apk      ← 接收端 App（另一台 Android 设备）
-├── WifiAudioManager.apk       ← 发射端管理 App（root 直连）
-└── WifiAudioTone.apk          ← 发声器（测试音）
+└── WifiAudioManager.apk       ← 发射端管理 App（root 直连）
 ```
 
 ## 🚀 快速上手
@@ -76,7 +75,6 @@ release/
 ├── apps-android/        新版 App（Kotlin + Compose + miuix，Gradle 构建）
 │   ├── receiver/        接收端
 │   └── manager/         发射端管理器
-├── tone/                发声器 App
 ├── audiotest/           解码链路测试 App
 ├── release/             发行版安装包
 └── build_all.sh         一键构建（命令行链路）
@@ -108,6 +106,7 @@ gradle :receiver:assembleRelease :manager:assembleRelease
 
 | 版本 | 里程碑 |
 |---|---|
+| v4.22 | 三档 mode：**⚖ 均衡 / ⚡ 极致低延迟**（UDP + 2.5ms 小包 + 接收端 20ms 缓冲 + 丢包补静音）/**🎵 极致高音质**（TCP + 大队列合批写 + 160ms 缓冲）；AAudio 缓冲容量钳到 20–80ms（不再涨到 180ms）、欠载判定与自适应水位按「队列+输出缓冲」总水位算；UI 换 **Material 3 + Monet 动态取色**、三态主题（跟随系统/浅色/深色）；发射端 UI 清理（去 miuix 依赖、去 OPUS/AAC 残留、WebUI/presets 三档化）；模块 v3.11 |
 | v4.21 | 发送端从反编译恢复中修复（23 个编译错误 + `registerAudioPolicyStatic` 判断写反导致无法捕获）；`apps-android` 回退到 v4.18 Kotlin 并新增「模式」下拉；发送端新增 **音乐模式 `music_stable`**（大缓冲 64 帧 / TCP 队列 256 帧 / 合批写，不管延迟只求不丢帧）；模块改为**纯 KernelSU 形态**（`customize.sh` + `hotinstall.sh`，支持免重启热安装）；模块 v3.10 |
 | v4.20 | **编码链路下线，仅保留 PCM**（发送端删 OPUS/AAC 编码器、接收端删 5 个解码类、配置移除 codec/码率）；接收端新增诊断面板、延迟分解、连接预设、AAudio 容错回退、内置测试音；管理器新增服务日志、重启服务、发送队列/分发丢帧统计；发送端新增 `auto_off_min` 定时关闭；模块改为标准刷机包结构（v3.9）。源码由构建产物逆向恢复 |
 | v4.18 | 修复 HTTP 流缺响应头（PC/VLC 打不开 `/stream`）；Mixer 线程解耦（编码/UDP 不再阻塞捕获）；编码不匹配返回 409 |
