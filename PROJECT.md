@@ -1,6 +1,6 @@
 # WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 最后更新：2026-12-17 ｜ 当前版本 **v4.22**（本地已构建，**未提交 / 未发布**）
+> 最后更新：2026-12-17 ｜ 当前版本 **v4.22**（已提交 / 已发布：GitHub master + Release v4.22）
 > 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
@@ -326,13 +326,13 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
   QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
   ```
 - `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
-- 当前已发布：**v4.21**；**v4.22 还没 commit / 还没 push**（用户明确说“先别发 github”）。
+- 当前已发布：**v4.22**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.22 ，安装包使用 Moyle 签名）。
 
 ---
 
 ## 8. 已知问题 / 待办
 
-1. **v4.22 未提交未发布**（工作区 ~29 个 modified 文件）。
+1. ~~v4.22 未提交未发布~~ → 已提交并发布（2026-12-17，commit 5640f3f，Release v4.22）。
 2. **4.20 的 UI 功能没搬回 4.18 Kotlin 源码**：诊断面板、延迟分解、连接预设、内置测试音、AAudio 容错回退等（`CHANGES_4.18_to_4.20.md` 里有清单）。
 3. **turbo / hifi 与 AAudio 修改都没真机验证**（4.22 构建完成后没上机）。AAudio 原生库链接问题已在 2026-12-17 修复并本机验证（见下）。
 4. 4.22 换 M3 后：Hero 卡 `cardColors(containerColor=…)` 没显式给 contentColor，某些文字对比度可能要调。
@@ -351,4 +351,4 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 3. **协议 / 三端版本号一致性 / 三档 mode 码** 都是踩过坑的，改前先确认。
 4. 改完 **构建** → 产物放 `/workspace/release/` → 告知用户 → 用户真机验证。
 5. 有 95% 把握再动工，没把握先问；**不要随意重构**。
-6. 别忘了：**v4.22 目前只是本地改动**，是否提交/发布听用户的。
+6. v4.22 已发布；后续版本是否提交/发布听用户的。
