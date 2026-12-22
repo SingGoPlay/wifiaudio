@@ -18,5 +18,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 控制中心快捷磁贴：一键开启/关闭发射端 -->
+        <service
+            android:name=".WifiAudioTileService"
+            android:icon="@drawable/icon2"
+            android:label="WiFiAudio 发射"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

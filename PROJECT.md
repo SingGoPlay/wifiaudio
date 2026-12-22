@@ -221,6 +221,10 @@ wifiaudio-github/
 
 - `RootShell.java`：`su` + base64 交互；`readConfig()/writeConfig()/service(start|stop|restart)/readStatus()/readFileBase64(log)`。
 - 配置读写走 `wifiaudio.sh`（set-all 写 config.json）。
+- **控制中心快捷磁贴** `WifiAudioTileService.java`（Java，api 24+）：`TileService`（manifest 声明 `QS_TILE` + `BIND_QUICK_SETTINGS_TILE`，exported=true；icon=@drawable/icon2，label="WiFiAudio 发射"）。
+  点击切换发射端：stopped → 读 config.json 补 `enabled=1` → `wifiaudio.sh start`；running → `wifiaudio.sh stop` → `enabled=0`。
+  状态（STATE_ACTIVE/INACTIVE/UNAVAILABLE，subtitle 显示 IP）通过 RootShell 读 `wifiaudio.sh status`，后台线程执行、主线程 `getQsTile().updateTile()`。
+  ⚠️ 预构建 APK 是用 apktool 给原 APK 的 AndroidManifest 加 service + 把该类编成 `classes3.dex` 塞入后重新签名（无 Gradle 环境时）；正常 Gradle 构建会自动打进去。
 - UI（4.22）：Material 3 + 同款三态主题 + Monet；仪表盘（IP/格式/采样率/比特率/模式-传输/端口/连接数/分发丢帧）；
   「🔊 音频设置」采样率 / 本地声音 / 蜂窝通话捕获；「🌐 模式与网络」**模式三选**（⚖均衡 / ⚡极致低延迟 / 🎵极致高音质）+ 传输协议（仅均衡生效）+ 端口；
   保存配置、服务日志、重启服务、更新检测横幅。
@@ -340,6 +344,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
    - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
    - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
    - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+   - **2026-12-22**：管理器新增控制中心快捷磁贴 `WifiAudioTileService`（一键启停发射端）；预构建 Manager APK 用 apktool 补 manifest + classes3.dex 后以 Moyle 重签。ColorOS 屏蔽了 adb 的 `cmd statusbar add-tile` / `sysui_qs_tiles` 写入，磁贴需用户在控制中心编辑页手动添加；首次点击时 KernelSU 会弹一次 Root 授权。
 6. 想做的方向：液态玻璃（Mochi / Haze 模糊）、更多 M3 Expressive 细节。
 
 ---
