@@ -107,6 +107,7 @@ gradle :receiver:assembleRelease :manager:assembleRelease
 
 | 版本 | 里程碑 |
 |---|---|
+| v4.23 | 管理器新增控制中心快捷磁贴「WiFiAudio 发射」（自定义图标，一键开启/关闭发射端）；接收端/管理器升级到 4.23 (423) |
 | v4.22 | 三档 mode：**⚖ 均衡 / ⚡ 极致低延迟**（UDP + 2.5ms 小包 + 接收端 20ms 缓冲 + 丢包补静音）/**🎵 极致高音质**（TCP + 大队列合批写 + 160ms 缓冲）；AAudio 缓冲容量钳到 20–80ms（不再涨到 180ms）、欠载判定与自适应水位按「队列+输出缓冲」总水位算；UI 换 **Material 3 + Monet 动态取色**、三态主题（跟随系统/浅色/深色）；发射端 UI 清理（去 miuix 依赖、去 OPUS/AAC 残留、WebUI/presets 三档化）；模块 v3.11 |
 | v4.21 | 发送端从反编译恢复中修复（23 个编译错误 + `registerAudioPolicyStatic` 判断写反导致无法捕获）；`apps-android` 回退到 v4.18 Kotlin 并新增「模式」下拉；发送端新增 **音乐模式 `music_stable`**（大缓冲 64 帧 / TCP 队列 256 帧 / 合批写，不管延迟只求不丢帧）；模块改为**纯 KernelSU 形态**（`customize.sh` + `hotinstall.sh`，支持免重启热安装）；模块 v3.10 |
 | v4.20 | **编码链路下线，仅保留 PCM**（发送端删 OPUS/AAC 编码器、接收端删 5 个解码类、配置移除 codec/码率）；接收端新增诊断面板、延迟分解、连接预设、AAudio 容错回退、内置测试音；管理器新增服务日志、重启服务、发送队列/分发丢帧统计；发送端新增 `auto_off_min` 定时关闭；模块改为标准刷机包结构（v3.9）。源码由构建产物逆向恢复 |

@@ -151,7 +151,9 @@ public class WifiAudioTileService extends TileService {
                 if (t == null) return;
                 try {
                     t.setLabel(TILE_LABEL);
-                    t.setIcon(Icon.createWithResource(WifiAudioTileService.this, getApplicationInfo().icon));
+                    int iconRes = getResources().getIdentifier("tile_icon", "drawable", getPackageName());
+                    if (iconRes == 0) iconRes = getApplicationInfo().icon;
+                    t.setIcon(Icon.createWithResource(WifiAudioTileService.this, iconRes));
                 } catch (Throwable ignored) {}
                 if (st == null) {
                     t.setState(Tile.STATE_UNAVAILABLE);

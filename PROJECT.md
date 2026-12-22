@@ -1,6 +1,6 @@
 # WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 最后更新：2026-12-17 ｜ 当前版本 **v4.22**（已提交 / 已发布：GitHub master + Release v4.22）
+> 最后更新：2026-12-22 ｜ 当前版本 **v4.23**（已提交 / 已发布：GitHub master + Release v4.23）
 > 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
@@ -18,7 +18,7 @@
 - 4.20 起**只传 PCM16**（OPUS/AAC 编码链路已下线，代码里还残留 4.18 的解码文件但没人用）。
 - 4.21 起模块改为**纯 KernelSU 模块**（删了 Magisk 的 META-INF/install.sh），**支持热安装**（刷完免重启）。
 - 4.22 起 **三档 mode**：`balanced`（均衡）/ `turbo`（极致低延迟）/ `hifi`（极致高音质）、AAudio 修复、UI 换 **Material 3** + Monet 动态取色。
-- **版本号**：App 端必须统一 —— **4.22 / 422**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
+- **版本号**：App 端必须统一 —— **4.23 / 423**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
 
 ---
 
@@ -136,7 +136,7 @@ wifiaudio-github/
 ├── apps-android/                  ← 两个 Kotlin App（Gradle）
 │   ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 │   ├── receiver/                  ← 接收端（Kotlin+Compose+M3）
-│   │   ├── build.gradle.kts        (versionCode 422 / "4.22")
+│   │   ├── build.gradle.kts        (versionCode 423 / "4.23")
 │   │   └── src/main/
 │   │       ├── kotlin/.../MainActivity.kt     (~850 行，全部 UI + 状态)
 │   │       ├── java/.../PlayerService.java    (播放服务：TCP/UDP 播放、PcmJitterBuffer、统计)
@@ -145,7 +145,7 @@ wifiaudio-github/
 │   │       ├── java/.../{DecoderEngine,AsyncHardDecoder,SoftDecoderEngine,AacDecoder,OpusDecoder}.java  (4.18 遗留，PCM-only 下未用)
 │   │       └── jniLibs/{arm64-v8a,armeabi-v7a}/libwifiaudio_aaudio.so（+aac/opus 解码 .so）
 │   └── manager/                   ← 管理器（Kotlin+Compose+M3）
-│       ├── build.gradle.kts        (versionCode 422 / "4.22")
+│       ├── build.gradle.kts        (versionCode 423 / "4.23")
 │       └── src/main/kotlin/.../MainActivity.kt + java/.../RootShell.java
 ├── wifiaudio/
 │   ├── server/                    ← 发送端服务（Java，app_process 跑）
@@ -269,7 +269,7 @@ cd /workspace/wifiaudio-github && \
   cp wifiaudio/wifiaudio-ksu-v3.9.zip /workspace/release/wifiaudio-ksu.zip
 ```
 
-校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='422' versionName='4.22'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
+校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='423' versionName='4.23'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
 
 ### JNI 重新编译（改 `wifiaudio/server/jni/aaudio_jni.c` 后）
 
@@ -310,7 +310,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 
 ### 改版本号要动的地方（App 端统一！）
 
-- `apps-android/receiver/build.gradle.kts` → `versionCode = 422` / `versionName = "4.22"`
+- `apps-android/receiver/build.gradle.kts` → `versionCode = 423` / `versionName = "4.23"`
 - `apps-android/manager/build.gradle.kts` → 同上
 - `wifiaudio/module/module.prop` → `version=v3.11` / `versionCode=311`（独立版本线）
 - `PROJECT.md`、`README.md`（版本历史）、`release/使用说明.txt`、`upload_release.sh` 默认 TAG
@@ -330,7 +330,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
   QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
   ```
 - `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
-- 当前已发布：**v4.22**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.22 ，安装包使用 Moyle 签名）。
+- 当前已发布：**v4.23**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.23 ，安装包使用 Moyle 签名）。
 
 ---
 
@@ -338,12 +338,13 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 
 1. ~~v4.22 未提交未发布~~ → 已提交并发布（2026-12-17，commit 5640f3f，Release v4.22）。
 2. **4.20 的 UI 功能没搬回 4.18 Kotlin 源码**：诊断面板、延迟分解、连接预设、内置测试音、AAudio 容错回退等（`CHANGES_4.18_to_4.20.md` 里有清单）。
-3. **turbo / hifi 与 AAudio 修改都没真机验证**（4.22 构建完成后没上机）。AAudio 原生库链接问题已在 2026-12-17 修复并本机验证（见下）。
+3. **turbo / hifi 与 AAudio 修改都没真机验证**（4.22 构建完成后没上机）。AAudio 原生库链接问题已在 2026-12-17 修复并本机验证（见下）。4.23 的管理器磁贴已本机验证（启停逻辑 + 图标资源加载）。
 4. 4.22 换 M3 后：Hero 卡 `cardColors(containerColor=…)` 没显式给 contentColor，某些文字对比度可能要调。
 5. 历史遗留：丢帧 crossfade；`HttpServer.SERVER_ID` 还是 4.19。
    - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
    - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
    - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+   - **2026-12-22（v4.23）**：版本号 4.22→4.23（423）；管理器磁贴图标改为自定义 `res/drawable-xxhdpi/tile_icon.png`（来自工作区「磁贴开关.png」裁边转 144px 透明底黑字 mask，系统运行时按状态着色）；`WifiAudioTileService` 用 `getIdentifier("tile_icon","drawable",pkg)` 取图标并回退 `icon2`。
    - **2026-12-22**：管理器新增控制中心快捷磁贴 `WifiAudioTileService`（一键启停发射端）；预构建 Manager APK 用 apktool 补 manifest + classes3.dex 后以 Moyle 重签。ColorOS 屏蔽了 adb 的 `cmd statusbar add-tile` / `sysui_qs_tiles` 写入，磁贴需用户在控制中心编辑页手动添加；首次点击时 KernelSU 会弹一次 Root 授权。
 6. 想做的方向：液态玻璃（Mochi / Haze 模糊）、更多 M3 Expressive 细节。
 
