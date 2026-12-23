@@ -1,6 +1,6 @@
 # WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 最后更新：2026-12-23 ｜ 当前版本 **v4.24**（已提交 / 已发布：GitHub master + Release v4.24）
+> 最后更新：2026-12-23 ｜ 当前版本 **v4.25**（已提交 / 已发布：GitHub master + Release v4.25）
 > 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
@@ -19,7 +19,8 @@
 - 4.21 起模块改为**纯 KernelSU 模块**（删了 Magisk 的 META-INF/install.sh），**支持热安装**（刷完免重启）。
 - 4.22 起 **三档 mode**：`balanced`（均衡）/ `turbo`（极致低延迟）/ `hifi`（极致高音质）、AAudio 修复。
 - 4.24 起两个 App 的界面改用 **Miuix 0.9.5-rc06**（top.yukonga.miuix.kmp）组件库重写，构建链升级为 AGP 9.5.3 / Gradle 9.9.3 / Kotlin 2.5.0 / Compose 1.13 / compileSdk 37.2 / JDK 21。
-- **版本号**：App 端必须统一 —— **4.24 / 424**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
+- 4.25 起两个 App 同时提供 **Miuix** 与 **Material 3 Expressive（material3 1.5.0）** 两套界面，在外观设置里切换（SharedPreferences `ui_style` = `miuix` / `m3e`，默认 miuix）。
+- **版本号**：App 端必须统一 —— **4.25 / 425**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
 
 ---
 
@@ -106,7 +107,7 @@
 - **qemu**：`qemu-x86_64-static`（apt `qemu-user-static`）需要 `-L /workspace/tc/x86root`（amd64 libc6/libstdc++6/libgcc-s1/zlib1g 解包在该目录）。
 - **aapt2**：`apps-android/gradle.properties` 已设 `android.aapt2FromMavenOverride=/workspace/tc/aapt2`（包装脚本 → qemu 跑 build-tools 37.0.0 的 aapt2）。**不要删**。
 - **compileSdk 37.2**（DSL `compileSdk { version = release(37) { minorApiLevel = 2 } }`，需要 AGP 9.x）；平台在 `/workspace/tc/sdk/platforms/android-37.2`，build-tools 在 `/workspace/tc/sdk/build-tools/37.0.0`。
-- **Gradle 依赖版本（4.24 起）**：Gradle 9.9.3 / AGP 9.5.3（内置 Kotlin，不再用 `org.jetbrains.kotlin.android`）/ Kotlin compose 插件 2.5.0 / Compose 1.13 / **miuix 0.9.5-rc06**（`miuix-ui-android`、`miuix-preference-android`、`miuix-icons-symbol-android`）/ activity-compose 1.13.1
+- **Gradle 依赖版本（4.25 起）**：Gradle 9.9.3 / AGP 9.5.3（内置 Kotlin，不再用 `org.jetbrains.kotlin.android`）/ Kotlin compose 插件 2.5.0 / Compose 1.13 / **miuix 0.9.5-rc06**（`miuix-ui-android`、`miuix-preference-android`、`miuix-icons-symbol-android`）/ **material3 1.5.0**（M3E 界面）/ activity-compose 1.13.1
 - **JDK 21**（`/usr/lib/jvm/java-21-openjdk-arm64`，需要 jdk-headless 而非 jre，否则报 `does not provide JAVA_COMPILER`）
 - **沙箱会杀掉后台进程**：`workspace_shell` 调用一结束，子进程全被 kill →
   **构建必须在同一次 shell 调用里同步跑完**（timeout ≤ 600）。Gradle 增量 ~40-60s，全量 ~3 分钟（能塞进去）。
@@ -136,7 +137,7 @@ wifiaudio-github/
 ├── apps-android/                  ← 两个 Kotlin App（Gradle）
 │   ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 │   ├── receiver/                  ← 接收端（Kotlin+Compose+M3）
-│   │   ├── build.gradle.kts        (versionCode 424 / "4.24")
+│   │   ├── build.gradle.kts        (versionCode 425 / "4.25")
 │   │   └── src/main/
 │   │       ├── kotlin/.../MainActivity.kt     (~850 行，全部 UI + 状态)
 │   │       ├── java/.../PlayerService.java    (播放服务：TCP/UDP 播放、PcmJitterBuffer、统计)
@@ -145,7 +146,7 @@ wifiaudio-github/
 │   │       ├── java/.../{DecoderEngine,AsyncHardDecoder,SoftDecoderEngine,AacDecoder,OpusDecoder}.java  (4.18 遗留，PCM-only 下未用)
 │   │       └── jniLibs/{arm64-v8a,armeabi-v7a}/libwifiaudio_aaudio.so（+aac/opus 解码 .so）
 │   └── manager/                   ← 管理器（Kotlin+Compose+M3）
-│       ├── build.gradle.kts        (versionCode 424 / "4.24")
+│       ├── build.gradle.kts        (versionCode 425 / "4.25")
 │       └── src/main/kotlin/.../MainActivity.kt + java/.../RootShell.java
 ├── wifiaudio/
 │   ├── server/                    ← 发送端服务（Java，app_process 跑）
@@ -271,7 +272,7 @@ cd /workspace/wifiaudio-github && \
   cp wifiaudio/wifiaudio-ksu-v3.9.zip /workspace/release/wifiaudio-ksu.zip
 ```
 
-校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='424' versionName='4.24'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
+校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='425' versionName='4.25'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
 
 ### JNI 重新编译（改 `wifiaudio/server/jni/aaudio_jni.c` 后）
 
@@ -312,7 +313,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 
 ### 改版本号要动的地方（App 端统一！）
 
-- `apps-android/receiver/build.gradle.kts` → `versionCode = 424` / `versionName = "4.24"`
+- `apps-android/receiver/build.gradle.kts` → `versionCode = 425` / `versionName = "4.25"`
 - `apps-android/manager/build.gradle.kts` → 同上
 - `wifiaudio/module/module.prop` → `version=v3.11` / `versionCode=311`（独立版本线）
 - `PROJECT.md`、`README.md`（版本历史）、`release/使用说明.txt`、`upload_release.sh` 默认 TAG
@@ -332,7 +333,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
   QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
   ```
 - `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
-- 当前已发布：**v4.24**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.24 ，安装包使用 Moyle 签名）。
+- 当前已发布：**v4.25**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.25 ，安装包使用 Moyle 签名）。
 
 ---
 
@@ -346,6 +347,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
    - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
    - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
    - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+   - **2026-12-23（v4.25）**：两个 App 各拆成「共享逻辑 + 两套界面」四个/六个文件：`MainActivity.kt`（入口、`AppState`/`FormState` 或 `ManagerModel`、业务函数）+ `*MiuixScreen.kt`（Miuix 界面）+ `*M3eScreen.kt`（Material 3 Expressive：`MaterialExpressiveTheme`、`MediumFlexibleTopAppBar`、`MaterialTheme.shapes.large` 卡片、`AlertDialog`、`SnackbarHost`，色板 API 31+ 走动态取色否则 `expressiveLightColorScheme()`/`darkColorScheme()`；1.5.0 没有 `expressiveDarkColorScheme`，深色用 `darkColorScheme()`）。外观设置里「界面风格」下拉切换，`ui_style` 存 prefs，切换即重组到另一套界面。接收端「实时状态」移到最上方，状态点/文字按 `AppState.linkState` 着色：播放=绿、连接失败=红、连接中=主色、未连接=灰。版本号 4.25（425）。
    - **2026-12-23（v4.24）**：两个 App 界面按 `miuix-guidelines` / `miuix-components` 技能重写为 Miuix 0.9.5-rc06 组件（Scaffold + TopAppBar + SmallTitle + Card + *Preference / OverlayDialog / Snackbar），界面中文去掉括号注释和 AI 腔；构建链升级 AGP 9.5.3 / Gradle 9.9.3 / Kotlin 2.5.0 / compileSdk 37.2 / JDK 21；版本号 4.24（424）。
    - **2026-12-22（v4.23）**：版本号 4.22→4.23（423）；管理器磁贴图标改为自定义 `res/drawable-xxhdpi/tile_icon.png`（来自工作区「磁贴开关.png」裁边转 144px 透明底黑字 mask，系统运行时按状态着色）；`WifiAudioTileService` 用 `getIdentifier("tile_icon","drawable",pkg)` 取图标并回退 `icon2`。
    - **2026-12-22**：管理器新增控制中心快捷磁贴 `WifiAudioTileService`（一键启停发射端）；预构建 Manager APK 用 apktool 补 manifest + classes3.dex 后以 Moyle 重签。ColorOS 屏蔽了 adb 的 `cmd statusbar add-tile` / `sysui_qs_tiles` 写入，磁贴需用户在控制中心编辑页手动添加；首次点击时 KernelSU 会弹一次 Root 授权。

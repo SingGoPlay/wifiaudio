@@ -15,8 +15,8 @@ android {
         applicationId = "com.wifiaudio.manager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 424
-        versionName = "4.24"
+        versionCode = 425
+        versionName = "4.25"
     }
     buildTypes {
         release {
@@ -44,6 +44,7 @@ kotlin {
 
 dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
+    implementation("androidx.compose.material3:material3:1.5.0")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc06")
     implementation("androidx.activity:activity-compose:1.13.1")
