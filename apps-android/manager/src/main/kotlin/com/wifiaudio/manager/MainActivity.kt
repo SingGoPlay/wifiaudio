@@ -1,6 +1,5 @@
 package com.wifiaudio.manager
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -8,441 +7,607 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
-import android.os.Build
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.platform.LocalContext
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
- * WiFiAudio 管理器 v4.0 —— Kotlin + Compose + miuix 重构
- * root 层（RootShell）保持 Java 原样。
+ * WiFiAudio 管理器
+ *
+ * 通过 RootShell 读写发射端配置并启停服务，界面使用 Miuix 组件库。
  */
 class MainActivity : ComponentActivity() {
 
-    private var uiScope = mutableStateOf(false)
     private lateinit var prefs: SharedPreferences
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("wifiaudio_manager_prefs", MODE_PRIVATE)
         setContent {
-            App(this, prefs)
-        }
-        checkRootAndNotify()
-    }
-
-    /** 冷启动检测 Root：无 Root 时弹窗提示（可点「不再提醒」关闭后续弹窗） */
-    private fun checkRootAndNotify() {
-        if (prefs.getBoolean("root_reminded", false)) return
-        // 后台线程检测，避免阻塞 UI
-        kotlin.concurrent.thread {
-            val ok = RootShell.hasRoot()
-            runOnUiThread {
-                if (!ok && !isFinishing) {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("需要 Root 权限")
-                        .setMessage("WiFiAudio 管理器需要 Root 权限才能配置发送端。\n\n未检测到 Root 环境，请安装 KernelSU、Magisk 或 APatch 后重试。")
-                        .setPositiveButton("不再提醒") { _, _ ->
-                            prefs.edit().putBoolean("root_reminded", true).apply()
-                        }
-                        .setNegativeButton("知道了", null)
-                        .show()
-                }
-            }
+            App(prefs)
         }
     }
 }
 
 @Composable
-fun App(activity: ComponentActivity, prefs: SharedPreferences) {
-    // 主题模式三态：system（默认，跟随系统）/ light / dark
-    val themeMode = remember { mutableStateOf(prefs.getString("theme_mode", null) ?: "system") }
-    val dark = when (themeMode.value) {
-        "dark" -> true
-        "light" -> false
-        else -> isSystemInDarkTheme()   // 系统切换深浅色时自动重组
+private fun App(prefs: SharedPreferences) {
+    val themeMode = remember {
+        mutableStateOf(prefs.getString("theme_mode", "system") ?: "system")
     }
-    // Material 3 Expressive + Monet 动态取色（API 31+）；三态：system / light / dark
-    val ctx = LocalContext.current
-    val dynamic = Build.VERSION.SDK_INT >= 31
-    val scheme = when (themeMode.value) {
-        "dark" -> if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme()
-        "light" -> if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme()
-        else -> if (dark) (if (dynamic) dynamicDarkColorScheme(ctx) else darkColorScheme())
-                else (if (dynamic) dynamicLightColorScheme(ctx) else lightColorScheme())
+    val controller = remember(themeMode.value) {
+        when (themeMode.value) {
+            "light" -> ThemeController(ColorSchemeMode.Light)
+            "dark" -> ThemeController(ColorSchemeMode.Dark)
+            else -> ThemeController(ColorSchemeMode.System)
+        }
     }
-    MaterialTheme(colorScheme = scheme) {
-        MainScreen(activity, prefs, themeMode, dark)
+    MiuixTheme(controller = controller) {
+        MainScreen(prefs, themeMode)
+    }
+}
+
+/** 发射端状态快照 */
+private data class SenderStatus(
+    val running: Boolean = false,
+    val ip: String = "",
+    val codec: String = "",
+    val rateKHz: Int = 0,
+    val bitrate: String = "",
+    val modeLabel: String = "",
+    val transport: String = "",
+    val tcpPort: Int = 0,
+    val udpPort: Int = 0,
+    val httpPort: Int = 0,
+    val clients: Int = 0,
+    val drops: Long = 0,
+    val lastError: String = "",
+)
+
+private fun parseStatus(json: String): SenderStatus {
+    return try {
+        val st = JSONObject(json)
+        val mode = when (st.optString("mode", "")) {
+            "turbo" -> "极致低延迟"
+            "hifi" -> "极致高音质"
+            "balanced" -> "均衡"
+            else -> st.optString("mode", "")
+        }
+        val rate = st.optInt("sampleRate", 0)
+        val bitrateValue = st.optLong("bitrate", 0)
+        val bitrate = when {
+            bitrateValue >= 1_000_000 -> String.format("%.1f Mbps", bitrateValue / 1_000_000.0)
+            bitrateValue > 0 -> (bitrateValue / 1000).toString() + " kbps"
+            else -> ""
+        }
+        SenderStatus(
+            running = st.optBoolean("running", false),
+            ip = st.optString("ip", ""),
+            codec = st.optString("codec", ""),
+            rateKHz = rate / 1000,
+            bitrate = bitrate,
+            modeLabel = mode,
+            transport = st.optString("transport", "").uppercase(),
+            tcpPort = st.optInt("tcpPort", 0),
+            udpPort = st.optInt("udpPort", 0),
+            httpPort = st.optInt("httpPort", 0),
+            clients = st.optInt("clients", 0),
+            drops = st.optLong("mixerDrops", 0),
+            lastError = st.optString("lastError", ""),
+        )
+    } catch (_: Throwable) {
+        SenderStatus()
     }
 }
 
 @Composable
-private fun MainScreen(activity: ComponentActivity, prefs: SharedPreferences,
-                       themeMode: MutableState<String>, dark: Boolean) {
+private fun MainScreen(prefs: SharedPreferences, themeMode: MutableState<String>) {
     val scope = rememberCoroutineScope()
-    // 配置
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState: LazyListState = rememberLazyListState()
+    val scrollBehavior = MiuixScrollBehavior()
+
     var config by remember { mutableStateOf(loadConfig()) }
-    // 状态
-    var running by remember { mutableStateOf(false) }
-    var stIp by remember { mutableStateOf("—") }
-    var stCodec by remember { mutableStateOf("—") }
-    var stRate by remember { mutableStateOf("—") }
-    var stBitrate by remember { mutableStateOf("—") }
-    var stMode by remember { mutableStateOf("—") }
-    var stPort by remember { mutableStateOf("—") }
-    var stHttpUrl by remember { mutableStateOf("—") }
-    var stClients by remember { mutableStateOf(0) }
-    var stDrops by remember { mutableStateOf(0L) }
-    var stErr by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf(SenderStatus()) }
     var logText by remember { mutableStateOf("") }
-    var toast by remember { mutableStateOf("") }
-    // 更新检测（页面最顶端横幅）
     var updateTag by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        updateTag = checkUpdate(activity)
-    }
 
-    // 修改配置并触发 Compose 重组（JSONObject 内部修改不会自动触发，需重新赋值）
-    fun setCfg(key: String, value: Any) {
-        try {
-            config = JSONObject(config.toString()).apply { put(key, value) }
-        } catch (_: Throwable) {
-            // 序列化异常保护，避免闪退
+    var showPortDialog by remember { mutableStateOf(false) }
+    var portError by remember { mutableStateOf("") }
+    val tcpField = rememberTextFieldState("47800")
+    val httpField = rememberTextFieldState("47801")
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    fun notify(message: String) {
+        scope.launch {
+            snackbarHostState.showSnackbar(message)
         }
     }
 
-    // 读取状态并刷新仪表盘（开关/重启后立即调用，轮询每 3s 也调用）
     fun refreshStatus() {
-        val st = runCatching { JSONObject(RootShell.readStatus()) }.getOrNull() ?: return
-        running = st.optBoolean("running")
-        stIp = st.optString("ip", "—")
-        stCodec = st.optString("codec", "—").uppercase()
-        val r = st.optInt("sampleRate", 0)
-        stRate = if (r > 0) (r / 1000).toString() + " kHz" else "—"
-        val b = st.optLong("bitrate", 0)
-        stBitrate = if (b >= 1000000) String.format("%.1f Mbps", b / 1000000.0) else if (b > 0) (b / 1000).toString() + " kbps" else "—"
-        val mn = when (st.optString("mode", "")) {
-            "turbo" -> "⚡ 极致低延迟"
-            "hifi" -> "🎵 极致高音质"
-            "balanced" -> "⚖ 均衡"
-            else -> st.optString("mode", "—")
-        }
-        stMode = mn + " / " + st.optString("transport", "—").uppercase()
-        stPort = "T" + st.optInt("tcpPort", 47800) + " U" + st.optInt("udpPort", 48800) + " H" + st.optInt("httpPort", 47801)
-        stClients = st.optInt("clients", 0)
-        stDrops = st.optLong("mixerDrops", 0)
-        stErr = st.optString("lastError", "")
-        stHttpUrl = "http://" + st.optString("ip", "—") + ":" + st.optInt("httpPort", 47801) + "/stream"
+        val raw = runCatching { RootShell.readStatus() }.getOrNull()
+        if (raw != null) status = parseStatus(raw)
     }
 
-    // 状态轮询
+    /** 修改配置并立即写回发射端配置 */
+    fun updateConfig(change: (JSONObject) -> Unit) {
+        val next = JSONObject(config.toString())
+        change(next)
+        config = next
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { RootShell.writeConfig(next.toString()) }
+            if (!ok) notify("保存失败，请检查 Root 权限")
+        }
+    }
+
+    fun restartService() {
+        scope.launch {
+            withContext(Dispatchers.IO) { RootShell.service("restart") }
+            notify("发射服务已重启")
+            delay(800)
+            refreshStatus()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        updateTag = checkUpdate(context)
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
-            refreshStatus()
-            logText = RootShell.readFileBase64("/storage/emulated/0/WiFiAudio/capture.log")
-                ?.split("\n")?.takeLast(25)?.joinToString("\n") ?: "（无日志，服务未运行）"
+            withContext(Dispatchers.IO) {
+                refreshStatus()
+                logText = RootShell.readFileBase64("/storage/emulated/0/WiFiAudio/capture.log")
+                    ?.split("\n")?.takeLast(12)?.joinToString("\n")
+                    ?: ""
+            }
             delay(3000)
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (dark) Color(0xFF242424) else Color(0xFFF7F7F7))
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-    ) {
-        // ===== 更新提示横幅（仪表盘上方） =====
-        UpdateBanner(updateTag, activity)
+    val enabled = config.optString("enabled") == "1"
+    val modeValue = config.optString("mode", "balanced")
+    val modeIndex = when (modeValue) {
+        "turbo", "game" -> 1
+        "hifi", "music_stable", "stable" -> 2
+        else -> 0
+    }
+    val selectedModeSummary = when (modeIndex) {
+        1 -> "强制 UDP，小包发送，延迟最低"
+        2 -> "强制 TCP，加大缓冲，优先稳定"
+        else -> "按传输协议发送，适合日常使用"
+    }
+    val transportUdp = config.optString("transport") == "udp"
+    val transportSummary = if (modeIndex == 0) {
+        if (transportUdp) "UDP，延迟较低" else "TCP，连接稳定"
+    } else {
+        "仅均衡模式下生效"
+    }
+    val rateIndex = when (config.optString("pcm_rate", "auto")) {
+        "48000" -> 1
+        "96000" -> 2
+        "192000" -> 3
+        else -> 0
+    }
+    val themeIndex = when (themeMode.value) {
+        "light" -> 1
+        "dark" -> 2
+        else -> 0
+    }
 
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "🎛️ WiFiAudio 管理器", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(text = "root 直连配置", fontSize = 12.sp, color = Color(0xFF8C93B0))
-            }
-            Card(onClick = {
-                // 主题三态循环：跟随系统 → 浅色 → 深色 → 跟随系统
-                val next = when (themeMode.value) { "system" -> "light"; "light" -> "dark"; else -> "system" }
-                themeMode.value = next
-                prefs.edit().putString("theme_mode", next).apply()
-            }, modifier = Modifier.padding(0.dp)) {
-                Text(
-                    text = when (themeMode.value) { "system" -> "🔄"; "light" -> "☀️"; else -> "🌙" },
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-
-        // ===== 状态卡 =====
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (running) "● 运行中" else "○ 未运行",
-                        color = if (running) Color(0xFF2FA85C) else Color(0xFF8C93B0),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                    Spacer(Modifier.weight(1f))
-                    // 重启服务按钮（Card 自绘，避免 miuix Button 默认内边距截断文字）
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = "WiFiAudio 管理器",
+                subtitle = "发射端设置",
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        snackbarHost = { SnackbarHost(state = snackbarHostState) },
+    ) { padding ->
+        val layoutDirection = LocalLayoutDirection.current
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .scrollEndHaptic()
+                .overScrollVertical()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            overscrollEffect = null,
+            contentPadding = PaddingValues(
+                start = padding.calculateStartPadding(layoutDirection),
+                top = padding.calculateTopPadding(),
+                end = padding.calculateEndPadding(layoutDirection),
+                bottom = padding.calculateBottomPadding() + 12.dp,
+            ),
+        ) {
+            if (updateTag.isNotEmpty()) {
+                item(key = "updateTitle") { SmallTitle("版本更新") }
+                item(key = "update") {
                     Card(
-                        onClick = { scope.launch { RootShell.service("restart"); toast = "已重启服务" } },
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF3482FF)),
-                        shape = RoundedCornerShape(14.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp),
                     ) {
-                        Text(
-                            text = "↻ 重启服务",
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                        ArrowPreference(
+                            title = "发现新版本 $updateTag",
+                            summary = "点击前往 GitHub 下载",
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/SingGoPlay/wifiaudio/releases/latest")),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
-                // 仪表盘网格 2×4
-                Row {
-                    ManagerStat("IP", stIp, Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("格式", stCodec, Modifier.weight(1f).padding(start = 4.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row {
-                    ManagerStat("采样率", stRate, Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("比特率", stBitrate, Modifier.weight(1f).padding(start = 4.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row {
-                    ManagerStat("模式/传输", stMode, Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("端口", stPort, Modifier.weight(1f).padding(start = 4.dp))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row {
-                    ManagerStat("连接数", stClients.toString(), Modifier.weight(1f).padding(end = 4.dp))
-                    ManagerStat("分发丢帧", stDrops.toString(), Modifier.weight(1f).padding(start = 4.dp))
-                }
-                if (stHttpUrl != "—" && stHttpUrl.isNotBlank()) {
-                    Text(
-                        text = "HTTP 串流: $stHttpUrl",
-                        fontSize = 11.sp,
-                        color = Color(0xFF3482FF),
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                if (stErr.isNotEmpty()) {
-                    Text(text = "⚠ $stErr", fontSize = 11.sp, color = Color(0xFFF12522), modifier = Modifier.padding(top = 4.dp))
-                }
             }
-        }
 
-        // ===== 主开关 =====
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(text = "⚡ 启用广播", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "默认关闭（最省电）", fontSize = 11.sp, color = Color(0xFF8C93B0))
-                }
-                Switch(
-                    checked = config.optString("enabled") == "1",
-                    onCheckedChange = {
-                        setCfg("enabled", if (it) 1 else 0)
-                        saveConfig(activity, config)
-                        // 开关联动服务启停（改配置后立即生效，无需手动重启）
-                        scope.launch { RootShell.service(if (it) "start" else "stop") }
-                        toast = if (it) "已开启（服务启动中…）" else "已关闭（服务已停止）"
-                        refreshStatus()
-                    }
-                )
-            }
-        }
-
-        // ===== 音频设置 =====
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(text = "🔊 音频设置", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-
-                MiuixDropdown(
-                    label = "采样率",
-                    options = listOf("自动（跟随设备）", "48 kHz", "96 kHz", "192 kHz"),
-                    selected = when (config.optString("pcm_rate", "auto")) { "48000" -> 1; "96000" -> 2; "192000" -> 3; else -> 0 },
-                    onSelect = { setCfg("pcm_rate", arrayOf("auto", "48000", "96000", "192000")[it]) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                MiuixDropdown(
-                    label = "本地声音",
-                    options = listOf("本地静音（声音只走 WiFi）", "本地照常出声"),
-                    selected = if (config.optString("local_render") == "1") 1 else 0,
-                    onSelect = { setCfg("local_render", it) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                MiuixDropdown(
-                    label = "蜂窝通话捕获",
-                    options = listOf("关闭", "开启（尽力而为）"),
-                    selected = if (config.optString("capture_call") == "1") 1 else 0,
-                    onSelect = { setCfg("capture_call", it) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // ===== 模式与网络 =====
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(text = "🌐 模式与网络", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                MiuixDropdown(
-                    label = "模式",
-                    options = listOf("⚖ 均衡（默认）", "⚡ 极致低延迟（UDP 小包）", "🎵 极致高音质（TCP 大缓冲）"),
-                    selected = when (config.optString("mode", "balanced")) {
-                        "turbo", "game" -> 1
-                        "hifi", "music_stable", "stable" -> 2
-                        else -> 0
-                    },
-                    onSelect = { setCfg("mode", listOf("balanced", "turbo", "hifi")[it]) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                MiuixDropdown(
-                    label = "传输协议（仅均衡模式生效）",
-                    options = listOf("TCP（稳定）", "UDP（低延迟）"),
-                    selected = if (config.optString("transport") == "udp") 1 else 0,
-                    onSelect = { setCfg("transport", if (it == 1) "udp" else "tcp") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row {
-                    ConfigField("TCP 端口", config.optString("tcp_port", "47800"), Modifier.weight(1f)) { setCfg("tcp_port", it.toIntOrNull() ?: 47800) }
-                    Spacer(Modifier.width(8.dp))
-                    ConfigField("HTTP 端口", config.optString("http_port", "47801"), Modifier.weight(1f)) { setCfg("http_port", it.toIntOrNull() ?: 47801) }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        saveConfig(activity, config)
-                        toast = "配置已保存"
-                    },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(16.dp)
+            item(key = "statusTitle") { SmallTitle("发射状态") }
+            item(key = "statusCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
                 ) {
-                    Text("保存配置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // ===== 日志 =====
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(text = "📄 服务日志", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(text = logText, fontSize = 10.sp, color = Color(0xFF8C93B0), modifier = Modifier.padding(top = 8.dp))
-            }
-        }
-
-        if (toast.isNotEmpty()) {
-            Text(text = toast, fontSize = 12.sp, color = Color(0xFF3482FF), modifier = Modifier.padding(bottom = 8.dp))
-        }
-    }
-}
-
-@Composable
-private fun StatusLine(k: String, v: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text(text = k, fontSize = 12.sp, color = Color(0xFF8C93B0), modifier = Modifier.width(90.dp))
-        Text(text = v, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ManagerStat(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(text = value, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3482FF), maxLines = 1)
-            Text(text = label, fontSize = 11.sp, color = Color(0xFF8C93B0))
-        }
-    }
-}
-
-@Composable
-private fun ConfigField(label: String, value: String, modifier: Modifier = Modifier, onChange: (String) -> Unit) {
-    Column(modifier = modifier) {
-        Text(text = label, fontSize = 12.sp, color = Color(0xFF8C93B0))
-        TextField(
-            value = value,
-            onValueChange = onChange,
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        )
-    }
-}
-
-@Composable
-private fun MiuixDropdown(label: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(modifier = modifier.padding(vertical = 4.dp)) {
-        Text(text = label, fontSize = 12.sp, color = Color(0xFF8C93B0))
-        Card(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = options.getOrElse(selected) { "" }, fontSize = 14.sp)
-                Text(text = "▾", fontSize = 12.sp)
-            }
-        }
-        if (expanded) {
-            // 内联展开选项（不用 material3 DropdownMenu，避免主题兼容问题）
-            Card(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    options.forEachIndexed { i, o ->
-                        Card(
-                            onClick = { expanded = false; onSelect(i) },
-                            modifier = Modifier.fillMaxWidth()
+                    SwitchPreference(
+                        title = "启用广播",
+                        summary = if (status.running) "正在广播系统音频" else "关闭后不占用资源",
+                        checked = enabled,
+                        onCheckedChange = { on ->
+                            updateConfig { it.put("enabled", if (on) 1 else 0) }
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    RootShell.service(if (on) "start" else "stop")
+                                }
+                                notify(if (on) "正在开启发射服务" else "已停止发射服务")
+                                delay(if (on) 1200L else 300L)
+                                refreshStatus()
+                            }
+                        },
+                    )
+                    if (status.running) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = o,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
-                                fontSize = 14.sp,
-                                color = if (i == selected) Color(0xFF3482FF) else Color.Unspecified
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "运行中",
+                                    color = statusColor(),
+                                    style = MiuixTheme.textStyles.subtitle,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (status.ip.isNotEmpty()) append("  ").append(status.ip)
+                                    },
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                )
+                            }
+                            InfoRow("采样率", if (status.rateKHz > 0) "${status.rateKHz} kHz" else "未知")
+                            InfoRow("码率", status.bitrate.ifEmpty { "未知" })
+                            InfoRow(
+                                "模式",
+                                listOf(status.modeLabel, status.transport)
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" · ")
+                                    .ifEmpty { "未知" },
                             )
+                            InfoRow(
+                                "端口",
+                                "TCP ${status.tcpPort}   UDP ${status.udpPort}   HTTP ${status.httpPort}",
+                            )
+                            InfoRow("已连接收端", "${status.clients} 台")
+                            InfoRow("分发丢帧", status.drops.toString())
+                            if (status.ip.isNotEmpty() && status.httpPort > 0) {
+                                InfoRow(
+                                    label = "HTTP 串流",
+                                    value = "http://${status.ip}:${status.httpPort}/stream",
+                                    valueColor = MiuixTheme.colorScheme.primary,
+                                )
+                            }
+                            if (status.lastError.isNotEmpty()) {
+                                InfoRow("最近错误", status.lastError, valueColor = MiuixTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
             }
+
+            item(key = "modeTitle") { SmallTitle("播放模式") }
+            item(key = "modeCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    OverlayDropdownPreference(
+                        title = "模式",
+                        summary = selectedModeSummary,
+                        items = listOf("均衡", "极致低延迟", "极致高音质"),
+                        selectedIndex = modeIndex,
+                        onSelectedIndexChange = { index ->
+                            updateConfig { it.put("mode", listOf("balanced", "turbo", "hifi")[index]) }
+                        },
+                    )
+                    OverlayDropdownPreference(
+                        title = "传输协议",
+                        summary = transportSummary,
+                        items = listOf("TCP", "UDP"),
+                        selectedIndex = if (transportUdp) 1 else 0,
+                        enabled = modeIndex == 0,
+                        onSelectedIndexChange = { index ->
+                            updateConfig { it.put("transport", if (index == 1) "udp" else "tcp") }
+                        },
+                    )
+                    ArrowPreference(
+                        title = "端口设置",
+                        summary = "TCP ${config.optString("tcp_port", "47800")}，HTTP ${config.optString("http_port", "47801")}",
+                        onClick = {
+                            tcpField.setTextAndPlaceCursorAtEnd(config.optString("tcp_port", "47800"))
+                            httpField.setTextAndPlaceCursorAtEnd(config.optString("http_port", "47801"))
+                            portError = ""
+                            showPortDialog = true
+                        },
+                    )
+                }
+            }
+
+            item(key = "audioTitle") { SmallTitle("音频") }
+            item(key = "audioCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    OverlayDropdownPreference(
+                        title = "采样率",
+                        summary = if (rateIndex == 0) "跟随设备输出能力" else "固定输出采样率",
+                        items = listOf("自动", "48 kHz", "96 kHz", "192 kHz"),
+                        selectedIndex = rateIndex,
+                        onSelectedIndexChange = { index ->
+                            updateConfig { it.put("pcm_rate", arrayOf("auto", "48000", "96000", "192000")[index]) }
+                        },
+                    )
+                    SwitchPreference(
+                        title = "本地外放",
+                        summary = "关闭后手机不出声，只把声音发送到接收端",
+                        checked = config.optString("local_render") == "1",
+                        onCheckedChange = { on ->
+                            updateConfig { it.put("local_render", if (on) 1 else 0) }
+                        },
+                    )
+                    SwitchPreference(
+                        title = "通话捕获",
+                        summary = "尽量把通话中的声音也发送出去",
+                        checked = config.optString("capture_call") == "1",
+                        onCheckedChange = { on ->
+                            updateConfig { it.put("capture_call", if (on) 1 else 0) }
+                        },
+                    )
+                }
+            }
+
+            item(key = "serviceTitle") { SmallTitle("服务") }
+            item(key = "serviceCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    ArrowPreference(
+                        title = "重启发射服务",
+                        summary = if (status.running) "修改设置后重启可立即生效" else "服务当前没有运行",
+                        onClick = { restartService() },
+                    )
+                }
+            }
+
+            item(key = "appearanceTitle") { SmallTitle("外观") }
+            item(key = "appearanceCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    OverlayDropdownPreference(
+                        title = "主题",
+                        summary = "选择界面的深浅色",
+                        items = listOf("跟随系统", "浅色", "深色"),
+                        selectedIndex = themeIndex,
+                        onSelectedIndexChange = { index ->
+                            val value = when (index) {
+                                1 -> "light"
+                                2 -> "dark"
+                                else -> "system"
+                            }
+                            themeMode.value = value
+                            prefs.edit().putString("theme_mode", value).apply()
+                        },
+                    )
+                }
+            }
+
+            item(key = "logTitle") { SmallTitle("服务日志") }
+            item(key = "logCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                    insideMargin = PaddingValues(16.dp),
+                ) {
+                    Text(
+                        text = logText.ifBlank { "服务运行后这里会显示最近的日志" },
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+
+            if (logText.isBlank() && !status.running) {
+                // 未运行时没有日志，占位文案已在上方卡片中说明
+            }
         }
+
+        OverlayDialog(
+            show = showPortDialog,
+            title = "端口设置",
+            onDismissRequest = { showPortDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextField(
+                    state = tcpField,
+                    label = "TCP 端口",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                TextField(
+                    state = httpField,
+                    label = "HTTP 端口",
+                    useLabelAsPlaceholder = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                if (portError.isNotEmpty()) {
+                    Text(
+                        text = portError,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { showPortDialog = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        text = "确定",
+                        onClick = {
+                            val tcp = tcpField.text.toString().trim().toIntOrNull()
+                            val http = httpField.text.toString().trim().toIntOrNull()
+                            if (tcp == null || tcp !in 1024..65535) {
+                                portError = "TCP 端口需要是 1024 到 65535 之间的数字"
+                            } else if (http == null || http !in 1024..65535) {
+                                portError = "HTTP 端口需要是 1024 到 65535 之间的数字"
+                            } else if (tcp == http) {
+                                portError = "两个端口不能相同"
+                            } else {
+                                portError = ""
+                                updateConfig {
+                                    it.put("tcp_port", tcp)
+                                    it.put("http_port", http)
+                                }
+                                notify("端口已保存，重启服务后生效")
+                                showPortDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 语义化的成功状态色（Miuix 颜色角色里没有 success） */
+@Composable
+private fun statusColor(): Color {
+    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    return if (dark) Color(0xFF4CAF50) else Color(0xFF2E7D32)
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, valueColor: Color = Color.Unspecified) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Text(
+            text = value,
+            style = MiuixTheme.textStyles.body2,
+            color = valueColor.takeIf { it != Color.Unspecified } ?: MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
     }
 }
 
@@ -454,16 +619,9 @@ private fun loadConfig(): JSONObject {
     }
 }
 
-private fun saveConfig(activity: ComponentActivity, config: JSONObject) {
-    val ok = RootShell.writeConfig(config.toString())
-    if (!ok) {
-        // 失败提示
-    }
-}
-
 // ================= 更新检测 =================
 
-/** 比较版本号（支持 v4.13 / 4.7 格式），latest > current 返回 true */
+/** 比较版本号，latest 比 current 新时返回 true */
 private fun isNewer(latest: String, current: String): Boolean {
     val l = latest.removePrefix("v").trim().split(".").mapNotNull { it.toIntOrNull() }
     val c = current.trim().split(".").mapNotNull { it.toIntOrNull() }
@@ -475,7 +633,7 @@ private fun isNewer(latest: String, current: String): Boolean {
     return false
 }
 
-/** 检查 GitHub Releases 最新版本；有新版本返回 tag，否则返回空串 */
+/** 检查 GitHub Releases 最新版本，有新版本返回 tag，否则返回空串 */
 private suspend fun checkUpdate(ctx: Context): String {
     val current = try {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
@@ -492,46 +650,6 @@ private suspend fun checkUpdate(ctx: Context): String {
             if (tag.isNotEmpty() && isNewer(tag, current)) tag else ""
         } catch (_: Throwable) {
             ""
-        }
-    }
-}
-
-/** 页面顶端的更新提示横幅 */
-@Composable
-private fun UpdateBanner(tag: String, ctx: Context) {
-    if (tag.isEmpty()) return
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFFEAF2FF))
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "📦 发现新版本 v$tag，点「去下载」更新",
-                modifier = Modifier.weight(1f),
-                fontSize = 13.sp,
-                color = Color(0xFF3482FF),
-                fontWeight = FontWeight.Bold
-            )
-            Card(
-                onClick = {
-                    try {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/SingGoPlay/wifiaudio/releases/latest")))
-                    } catch (_: Throwable) {
-                    }
-                },
-                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF3482FF))
-            ) {
-                Text(
-                    text = "去下载",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
         }
     }
 }
