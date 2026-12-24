@@ -321,6 +321,23 @@ private fun M3eManagerScreen(
                 }
             }
 
+            item(key = "mic") {
+                SectionTitle("虚拟麦克风")
+                M3eCard {
+                    Text(
+                        text = "本应用同时是一个 LSPosed 模块，可把其他 App 的麦克风输入替换成接收端经 WiFi 回传的声音。\n\n" +
+                            "1. 在 LSPosed 里启用「WiFiAudio 管理器」，作用域勾选要使用麦克风的 App\n" +
+                            "2. 重新打开这些 App\n" +
+                            "3. 接收端连接发射端后打开「麦克风 → 麦克风转发」\n" +
+                            "4. 接收端关闭转发或断线后，自动回退到本机麦克风\n\n" +
+                            "只对走 AudioRecord 的 App 生效，运营商电话无法替换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+
             item(key = "appearance") {
                 SectionTitle("外观")
                 M3eCard {

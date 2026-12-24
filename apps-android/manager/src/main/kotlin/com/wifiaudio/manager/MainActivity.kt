@@ -161,10 +161,11 @@ internal class ManagerModel(private val context: Context) {
     }
 
     private suspend fun refresh() {
+        // 状态和日志合并成一次 su 调用，减少每 3 秒起两次 su 进程的开销
         val (rawStatus, log) = withContext(Dispatchers.IO) {
-            val s = runCatching { RootShell.readStatus() }.getOrNull()
-            val l = RootShell.readFileBase64("/storage/emulated/0/WiFiAudio/capture.log")
-                ?.split("\n")?.takeLast(12)?.joinToString("\n") ?: ""
+            val arr = runCatching { RootShell.readStatusAndLog() }.getOrNull()
+            val s = arr?.getOrNull(0)
+            val l = arr?.getOrNull(1)?.split("\n")?.takeLast(12)?.joinToString("\n") ?: ""
             s to l
         }
         if (rawStatus != null) status = parseStatus(rawStatus)

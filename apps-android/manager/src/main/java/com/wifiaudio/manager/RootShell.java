@@ -81,6 +81,31 @@ public final class RootShell {
         return exec("sh " + MODDIR + "/bin/wifiaudio.sh " + action + " 2>&1");
     }
 
+    /**
+     * 一次 su 调用同时拿到服务状态和最近日志（以前分开调 su，每 3 秒起两个 su 进程）。
+     * 返回 [statusJson, logText]；任一取不到时对应位置为 null。
+     */
+    public static String[] readStatusAndLog() {
+        String cmd = "sh " + MODDIR + "/bin/wifiaudio.sh status 2>&1; echo '__WFA_DELIM__'; "
+                + "base64 < /storage/emulated/0/WiFiAudio/capture.log 2>/dev/null";
+        String out = exec(cmd);
+        if (out == null || out.startsWith("[error]")) return new String[]{"{}", null};
+        int i = out.indexOf("__WFA_DELIM__");
+        String status = i >= 0 ? out.substring(0, i).trim() : out.trim();
+        if (!status.startsWith("{")) status = "{}";
+        String log = null;
+        if (i >= 0) {
+            String b64 = out.substring(i + "__WFA_DELIM__".length()).trim();
+            if (!b64.isEmpty() && b64.indexOf("base64:") != 0) {
+                try {
+                    log = new String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return new String[]{status, log};
+    }
+
     /** 读取文件内容（日志等，base64） */
     public static String readFileBase64(String path) {
         String b64 = exec("base64 < " + path + " 2>/dev/null");

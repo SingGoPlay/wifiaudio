@@ -1,7 +1,5 @@
 package com.wifiaudio.receiver;
 
-import com.wifiaudio.OpusDecoder;
-import com.wifiaudio.AacDecoder;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -16,9 +14,6 @@ import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
-import android.media.MediaCodec;
-import android.media.MediaCodecInfo;
-import android.media.MediaFormat;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -61,8 +56,6 @@ public class PlayerService extends Service {
     public static final String EXTRA_TRANSPORT = "transport"; // auto/tcp/udp
     public static final String EXTRA_BUFFER = "buffer";       // low/medium/high
     public static final String EXTRA_AAUDIO = "aaudio";       // 1=AAudio 输出
-    public static final String EXTRA_DECODE_MODE = "decode_mode"; // auto/hard/soft
-    public static final String EXTRA_DECODER_NAME = "decoder_name"; // null=自动
     public static final String EXTRA_VOLUME = "volume";          // 0-100
     public static final String EXTRA_AUTORECONNECT = "autoreconnect"; // 1=断线重连
     public static final String EXTRA_RECORD = "record";           // 1=录制收到的原始 PCM 为 WAV
@@ -111,16 +104,12 @@ public class PlayerService extends Service {
     private volatile Thread worker;
     private volatile boolean running = false;
     private AudioTrack audioTrack;
-    private MediaCodec codec;
     private DatagramSocket udpSocket;
     private Thread udpHeartbeat;
     private volatile AudioSink currentSink;
-    private volatile DecoderEngine currentDecoder;
     private volatile AudioOut currentOut;
     private volatile PcmJitterBuffer currentJb;   // PCM 自适应抖动缓冲
     private volatile String aaudioMode = "0";
-    private volatile String decodeMode = "auto";   // auto/hard/soft
-    private volatile String decoderName = "";      // 指定解码器（空=自动）
     private volatile int volume = 100;
     private volatile boolean autoReconnect = false;
     private volatile boolean userStopped = false;
@@ -255,10 +244,6 @@ public class PlayerService extends Service {
             final String transport = intent.getStringExtra(EXTRA_TRANSPORT);
             final String buffer = intent.getStringExtra(EXTRA_BUFFER);
             aaudioMode = intent.getStringExtra(EXTRA_AAUDIO);
-            decodeMode = intent.getStringExtra(EXTRA_DECODE_MODE);
-            if (decodeMode == null) decodeMode = "auto";
-            decoderName = intent.getStringExtra(EXTRA_DECODER_NAME);
-            if (decoderName == null) decoderName = "";
             volume = intent.getIntExtra(EXTRA_VOLUME, 100);
             autoReconnect = "1".equals(intent.getStringExtra(EXTRA_AUTORECONNECT));
             recordEnabled = "1".equals(intent.getStringExtra(EXTRA_RECORD));
@@ -368,13 +353,6 @@ public class PlayerService extends Service {
         if (currentSink != null) {
             currentSink.release();
             currentSink = null;
-        }
-        if (currentDecoder != null) {
-            try {
-                currentDecoder.release();
-            } catch (Throwable ignored) {
-            }
-            currentDecoder = null;
         }
         if (currentOut != null) {
             try {
@@ -538,15 +516,22 @@ public class PlayerService extends Service {
                 emit("error", "协议不匹配：目标不是 WiFiAudio 发送端", null, 0, 0);
                 return;
             }
-            int codecType = header[5] & 0xFF;
-            int rate = (int) leInt(header, 6);
-            int channels = header[10] & 0xFF;
-            if (channels <= 0) channels = 2;
-            int mode = header[12] & 0xFF;         // 0=music 1=game
-            int serverTransport = header[13] & 0xFF; // 0=tcp 1=udp
-            String codecName = codecName(codecType);
+            Protocol.Header ph = Protocol.parseHeader(header);
+            if (ph == null) {
+                emit("error", "协议不匹配：目标不是 WiFiAudio 发送端", null, 0, 0);
+                return;
+            }
+            if (ph.codec != 0) {
+                emit("error", "发射端正在使用不支持的编码，请在管理器里把编码设为 PCM", null, 0, 0);
+                return;
+            }
+            int rate = ph.rate;
+            int channels = ph.channels;
+            int mode = ph.mode;
+            int serverTransport = ph.transport;
+            String codecName = Protocol.codecName(ph.codec);
             addLog("协议头: codec=" + codecName + " rate=" + rate + " ch=" + channels
-                    + " mode=" + (mode == 1 ? "game" : "music") + " serverTransport=" + (serverTransport == 1 ? "udp" : "tcp"));
+                    + " mode=" + Protocol.modeName(mode) + " serverTransport=" + (serverTransport == 1 ? "udp" : "tcp"));
 
             // 决定传输方式
             boolean useUdp;
@@ -573,9 +558,9 @@ public class PlayerService extends Service {
             if (useUdp) {
                 socket.close();
                 socket = null;
-                playUdp(ip, port, codecType, rate, channels, buffer, mode);
+                playUdp(ip, port, rate, channels, buffer, mode);
             } else {
-                playTcpStream(in, codecType, rate, channels, buffer, mode);
+                playPcmStream(in, rate, channels, buffer, mode);
             }
         } catch (Exception e) {
             if (running) {
@@ -604,20 +589,24 @@ public class PlayerService extends Service {
         }
     }
 
-    // ============ TCP 流播放 ============
-
-    private void playTcpStream(InputStream in, int codecType, int rate, int channels,
-                               String buffer, int mode) throws Exception {
-        if (codecType == 0) {
-            playPcmStream(in, rate, channels, buffer, mode);
-        } else {
-            playEncodedStream(in, codecType, rate, channels, buffer, mode);
+    /** 缓冲 ms（档位/自定义） */
+    private int computeBufferMs(String buffer, int mode) {
+        if (buffer != null && buffer.startsWith("custom:")) {
+            try {
+                return Integer.parseInt(buffer.substring(7));
+            } catch (NumberFormatException ignored) {
+            }
         }
+        if ("low".equals(buffer)) return 40;
+        if ("high".equals(buffer)) return 160;
+        if (mode == 1) return 40;   // turbo 极致低延迟
+        if (mode == 2) return 160;  // hifi 极致高音质
+        return 80;
     }
 
     /** PCM 无损直通（自适应抖动缓冲：预缓冲 + 动态水位 + 过载丢帧 + 漂移伺服；可选 AAudio 输出） */
     private void playPcmStream(InputStream in, int rate, int channels, String buffer, int mode) throws Exception {
-        AudioSink sink = createSink(0, rate, channels, buffer, mode);
+        AudioSink sink = createSink(rate, channels, buffer, mode);
         currentSink = sink;
         sink.rate = rate;
         sink.channels = channels;
@@ -668,218 +657,9 @@ public class PlayerService extends Service {
         emit("stopped", "流已结束", null, 0, 0);
     }
 
-    /** 压缩编码流：异步硬解优先，失败自动切换软解；输出 AudioTrack/AAudio 可切换 */
-    private void playEncodedStream(InputStream in, int codecType, int rate, int channels,
-                                   String buffer, int mode) throws Exception {
-        boolean isAac = codecType == 1;
-        if (recordEnabled) addLog("当前流不是 PCM，无法录制");
-        byte[] first = new byte[8192];
-        int firstLen = -1;
-        boolean prefixMode = true;
-        byte[] opusHead = null;
-
-        // 读首帧
-        int hi = in.read();
-        int lo = in.read();
-        if (hi < 0 || lo < 0) {
-            emit("stopped", "流已结束", null, 0, 0);
-            return;
-        }
-        if (isAac) {
-            // AAC 双模式：前缀（新）或 ADTS（旧）
-            prefixMode = (hi & 0xFF) <= 0x20;
-            if (prefixMode) {
-                firstLen = (hi << 8) | lo;
-            } else {
-                byte[] head = new byte[7];
-                head[0] = (byte) hi;
-                head[1] = (byte) lo;
-                int hoff = 2;
-                while (hoff < 7) {
-                    int n = in.read(head, hoff, 7 - hoff);
-                    if (n < 0) break;
-                    hoff += n;
-                }
-                if (hoff < 7) { emit("stopped", "流已结束", null, 0, 0); return; }
-                firstLen = frameLenFromAdts(head);
-                addLog("检测到旧版服务端（纯 ADTS 流）");
-            }
-        } else {
-            // OPUS：前缀模式
-            firstLen = (hi << 8) | lo;
-        }
-        if (firstLen <= 7 || firstLen > first.length) {
-            emit("error", "首帧无效 (len=" + firstLen + ")", null, 0, 0);
-            return;
-        }
-        int off = 0;
-        while (off < firstLen) {
-            int n = in.read(first, off, firstLen - off);
-            if (n < 0) break;
-            off += n;
-        }
-        if (off < firstLen) { emit("stopped", "流已结束", null, 0, 0); return; }
-
-        // csd：AAC 从 ADTS 提取；OPUS 首包即 OpusHead
-        byte[] csd;
-        if (isAac) {
-            csd = buildCsdFromAdts(first);
-        } else {
-            if (firstLen >= 8 && first[0] == 'O' && first[1] == 'p') {
-                csd = new byte[firstLen];
-                System.arraycopy(first, 0, csd, 0, firstLen);
-            } else {
-                csd = null; // 无 OpusHead（旧服务端），硬解可能失败，软解不需要
-            }
-        }
-
-        // 输出（AudioTrack / AAudio）
-        AudioOut out = createAudioOut(rate, channels, buffer, mode);
-        // 解码器（硬解优先）
-        DecoderEngine decoder = createDecoder(isAac, rate, channels, csd, out);
-        currentDecoder = decoder;
-        currentOut = out;
-        emit("playing", "缓冲中… " + out.name() + " / " + decoder.name(), isAac ? "AAC" : "OPUS", rate, channels);
-        addLog("解码: " + decoder.name() + " 输出: " + out.name());
-
-        // 首帧（AAC 硬解剥离 ADTS 头）
-        feedFirst(decoder, isAac, first, firstLen);
-
-        // 主循环
-        while (running) {
-            if (decoder.failed()) {
-                if ("hard".equals(decodeMode)) {
-                    addLog("硬解失败（强制硬解，不切换）: " + decoder.name());
-                    break; // 强制硬解失败，停止
-                }
-                addLog("解码器失败，切换软解: " + decoder.name());
-                decoder.release();
-                decoder = new SoftDecoderEngine(isAac ? SoftDecoderEngine.TYPE_AAC : SoftDecoderEngine.TYPE_OPUS,
-                        rate, channels, csd, out);
-                decoder.init();
-                currentDecoder = decoder;
-            }
-            int h2 = in.read();
-            int l2 = in.read();
-            if (h2 < 0 || l2 < 0) break;
-            int frameLen = (h2 << 8) | l2;
-            if (frameLen <= 0 || frameLen > first.length) continue;
-            int foff = 0;
-            while (foff < frameLen) {
-                int n = in.read(first, foff, frameLen - foff);
-                if (n < 0) break;
-                foff += n;
-            }
-            if (foff < frameLen) break;
-            if (isAac && decoder instanceof AsyncHardDecoder) {
-                decoder.feed(first, 7, frameLen - 7); // 剥离 ADTS 头
-            } else {
-                decoder.feed(first, 0, frameLen);
-            }
-        }
-        decoder.eos();
-        decoder.release();
-        out.close();
-        currentDecoder = null;
-        currentOut = null;
-        emit("stopped", "流已结束", null, 0, 0);
-    }
-
-    private void feedFirst(DecoderEngine decoder, boolean isAac, byte[] frame, int len) {
-        if (isAac && decoder instanceof AsyncHardDecoder) {
-            decoder.feed(frame, 7, len - 7);
-        } else {
-            decoder.feed(frame, 0, len);
-        }
-    }
-
-    /** 创建输出（AAudio 优先若启用，失败回退 AudioTrack） */
-    private AudioOut createAudioOut(int rate, int channels, String buffer, int mode) {
-        int bufferMs = computeBufferMs(buffer, mode);
-        boolean wantAaudio = "1".equals(aaudioMode);
-        AudioOut out;
-        if (wantAaudio) {
-            out = new AudioOut.AaudioOut();
-            if (out.open(rate, channels, bufferMs)) return out;
-            addLog("AAudio 打开失败，回退 AudioTrack");
-            out = new AudioOut.AudioTrackOut();
-        } else {
-            out = new AudioOut.AudioTrackOut();
-        }
-        out.open(rate, channels, bufferMs);
-        out.setVolume(volume);
-        return out;
-    }
-
-    /** 缓冲 ms（档位/自定义） */
-    private int computeBufferMs(String buffer, int mode) {
-        if (buffer != null && buffer.startsWith("custom:")) {
-            try {
-                return Integer.parseInt(buffer.substring(7));
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        if ("low".equals(buffer)) return 40;
-        if ("high".equals(buffer)) return 160;
-        if (mode == 1) return 40;   // turbo 极致低延迟
-        if (mode == 2) return 160;  // hifi 极致高音质
-        return 80;
-    }
-
-    /** 创建解码器：按用户选择（auto 硬解优先+软解兜底 / hard 强制硬解 / soft 软解），可指定解码器 */
-    private DecoderEngine createDecoder(boolean isAac, int rate, int channels, byte[] csd, AudioOut out) {
-        String mime = isAac ? "audio/mp4a-latm" : "audio/opus";
-        int softType = isAac ? SoftDecoderEngine.TYPE_AAC : SoftDecoderEngine.TYPE_OPUS;
-        String name = decoderName == null || decoderName.isEmpty() ? null : decoderName;
-
-        if ("soft".equals(decodeMode)) {
-            DecoderEngine soft = new SoftDecoderEngine(softType, rate, channels, csd, out);
-            soft.init();
-            return soft;
-        }
-
-        // 校验指定解码器是否支持当前音频类型（防选错）
-        if (name != null) {
-            boolean supports = false;
-            try {
-                android.media.MediaCodecList mcl = new android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS);
-                for (android.media.MediaCodecInfo info : mcl.getCodecInfos()) {
-                    if (name.equals(info.getName())) {
-                        for (String t : info.getSupportedTypes()) {
-                            if (mime.equals(t)) { supports = true; break; }
-                        }
-                        break;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            if (!supports) {
-                addLog("解码器 " + name + " 不支持 " + mime + "，回退自动选择");
-                name = null;
-            }
-        }
-
-        DecoderEngine hard = new AsyncHardDecoder(mime, rate, channels, csd, out, name);
-        if (hard.init()) {
-            if ("hard".equals(decodeMode)) addLog("强制硬解模式（用户指定）");
-            return hard;
-        }
-        if ("hard".equals(decodeMode)) {
-            addLog("硬解不可用（强制硬解模式）");
-            return hard; // 返回失败的硬解，主循环会提示
-        }
-        addLog("硬解不可用，切换软解");
-        hard.release();
-        DecoderEngine soft = new SoftDecoderEngine(softType, rate, channels, csd, out);
-        soft.init();
-        return soft;
-    }
-
-
-
     // ============ UDP 播放 ============
 
-    private void playUdp(String ip, int tcpPort, int codecType, int rate, int channels,
+    private void playUdp(String ip, int tcpPort, int rate, int channels,
                          String buffer, int mode) throws Exception {
         int udpPort = tcpPort + UDP_PORT_OFFSET;
         udpSocket = new DatagramSocket();
@@ -922,16 +702,16 @@ public class PlayerService extends Service {
             return;
         }
 
-        AudioSink sink = createSink(codecType, rate, channels, buffer, mode);
+        AudioSink sink = createSink(rate, channels, buffer, mode);
         sink.rate = rate;
         sink.channels = channels;
         if (sink.bufferMs > 0) {
-            emit("playing", "缓冲 " + sink.bufferMs + "ms（App 内可调，减小可降延迟）", codecName(codecType), rate, channels);
+            emit("playing", "缓冲 " + sink.bufferMs + "ms（App 内可调，减小可降延迟）", "PCM", rate, channels);
         }
 
         // PCM 可选 AAudio 低延迟输出
         final AudioOut pcmOut;
-        if (codecType == 0 && "1".equals(aaudioMode)) {
+        if ("1".equals(aaudioMode)) {
             AudioOut ao = new AudioOut.AaudioOut();
             if (ao.open(rate, channels, udpBufferMs(buffer, mode))) {
                 ao.setVolume(volume);
@@ -947,11 +727,10 @@ public class PlayerService extends Service {
         }
         final AudioOut fPcmOut = pcmOut;
 
-        if (codecType == 0) startRecordingSession(rate, channels);
+        startRecordingSession(rate, channels);
 
         // 抖动缓冲：TreeMap<seq, payload>，按"毫秒"管理水位（兼容任意包粒度；下限 20ms ≈ 1 帧）
         final TreeMap<Long, byte[]> jitter = new TreeMap<Long, byte[]>();
-        final boolean isPcm = codecType == 0;
         final long frameBytes = (long) channels * 2; // PCM16 每帧字节
         final long[] queuedMs = {0};
         final int baseMs = udpBufferMs(buffer, mode);
@@ -972,13 +751,13 @@ public class PlayerService extends Service {
                             Map.Entry<Long, byte[]> e = jitter.firstEntry();
                             frame = e.getValue();
                             jitter.remove(e.getKey());
-                            queuedMs[0] -= pktMs(frame.length, isPcm, frameBytes, rate);
+                            queuedMs[0] -= pktMs(frame.length, frameBytes, rate);
                             started = true;
                             // 稳定检测：连续 200 包无丢包则减小抖动缓冲（延迟最低）
                             long seq = e.getKey();
                             // v4.22 丢包补静音：seq 有缺口 → 按缺口补等长 0 数据（最多补 1 秒）
                             //   之前是"收到什么播什么"，丢包会让时间轴缩短 → 漂移/电音
-                            if (isPcm && lastSeq[0] >= 0 && seq > lastSeq[0] + 1) {
+                            if (lastSeq[0] >= 0 && seq > lastSeq[0] + 1) {
                                 long missing = seq - lastSeq[0] - 1;
                                 long maxFill = (long) rate * frameBytes;   // 1 秒
                                 gapFill = (int) Math.min(missing * (long) frame.length, maxFill);
@@ -1016,17 +795,13 @@ public class PlayerService extends Service {
                         }
                     }
                     try {
-                        if (codecType == 0) {
-                            if (fPcmOut != null) {
-                                fPcmOut.writePcmBytes(frame, frame.length);
-                                // 统计（AAudio 路径不经过 sink.writePcm）
-                                sink.receivedBytes += frame.length;
-                                sink.writtenFrames += frame.length / (channels * 2);
-                            } else {
-                                sink.writePcm(frame, frame.length);
-                            }
+                        if (fPcmOut != null) {
+                            fPcmOut.writePcmBytes(frame, frame.length);
+                            // 统计（AAudio 路径不经过 sink.writePcm）
+                            sink.receivedBytes += frame.length;
+                            sink.writtenFrames += frame.length / (channels * 2);
                         } else {
-                            sink.writeEncoded(frame, frame.length);
+                            sink.writePcm(frame, frame.length);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -1052,14 +827,14 @@ public class PlayerService extends Service {
             synchronized (jitter) {
                 if (!jitter.containsKey(seq)) {
                     jitter.put(seq, payload);
-                    if (isPcm) recordPcm(payload, 0, payloadLen);
-                    queuedMs[0] += pktMs(payloadLen, isPcm, frameBytes, rate);
+                    recordPcm(payload, 0, payloadLen);
+                    queuedMs[0] += pktMs(payloadLen, frameBytes, rate);
                     statJitterMs = (int) queuedMs[0];
                     // 防膨胀：超过 3 倍目标缓冲时丢弃最旧的
                     while (queuedMs[0] > baseMs * 3L) {
                         Map.Entry<Long, byte[]> old = jitter.pollFirstEntry();
                         if (old == null) break;
-                        queuedMs[0] -= pktMs(old.getValue().length, isPcm, frameBytes, rate);
+                        queuedMs[0] -= pktMs(old.getValue().length, frameBytes, rate);
                     }
                 }
             }
@@ -1090,9 +865,9 @@ public class PlayerService extends Service {
         return 80;                   // balanced
     }
 
-    /** 包时长估算：PCM 按字节数精确换算；编码流按 20ms/帧 */
-    private static long pktMs(int len, boolean isPcm, long frameBytes, int rate) {
-        return isPcm ? (long) len * 1000 / (frameBytes * rate) : 20;
+    /** 包时长估算：PCM 按字节数精确换算 */
+    private static long pktMs(int len, long frameBytes, int rate) {
+        return (long) len * 1000 / (frameBytes * rate);
     }
 
     private boolean isMagic(byte[] d, int o) {
@@ -1103,111 +878,13 @@ public class PlayerService extends Service {
 
     private static final class AudioSink {
         AudioTrack track;
-        MediaCodec dec;
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         int bufferMs = -1;
-        long opusHandle = 0;  // libopus 软解 handle
-        long aacHandle = 0;   // fdk-aac 软解 handle
-        private String lastErr = "";
-        private int lastErrCount = 0;
         // 统计
         volatile long writtenFrames = 0;   // 已写入 AudioTrack 的累计帧数
         volatile long receivedBytes = 0;   // 累计接收字节
-        volatile long decodedFrames = 0;   // 解码输出帧数（编码模式）
+        volatile long decodedFrames = 0;
         int rate = 48000;
         int channels = 2;
-
-        /** 提交 OpusHead / AudioSpecificConfig 作为 CODEC_CONFIG */
-        void setOpusHead(byte[] data, int len) {
-            if (dec == null) return;
-            addLog("提交 csd-0 给解码器 (" + len + "B)");
-            try {
-                int inIdx = dec.dequeueInputBuffer(20000);
-                if (inIdx < 0) {
-                    addLog("警告: dequeueInputBuffer 失败 " + inIdx);
-                    return;
-                }
-                ByteBuffer ib = dec.getInputBuffer(inIdx);  // 每次获取最新 buffer（标准用法）
-                ib.clear();
-                ib.put(data, 0, len);
-                dec.queueInputBuffer(inIdx, 0, len, 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG);
-                addLog("csd-0 已提交");
-            } catch (Throwable t) {
-                addLog("setOpusHead 错误: " + t.getMessage());
-                Log.e(TAG, "setOpusHead error", t);
-            }
-        }
-
-        /** fdk-aac 软解初始化 */
-        void startAacSoft(int rate, int channels, byte[] csd0) {
-            aacHandle = AacDecoder.init(rate, channels, csd0);
-            if (aacHandle != 0) {
-                addLog("fdk-aac 软解就绪 (rate=" + rate + " ch=" + channels + ", handle=" + aacHandle + ")");
-            } else {
-                addLog("fdk-aac 初始化失败（详见 logcat AacSoft）");
-                aacHandle = 0; // 防野指针
-            }
-        }
-
-        /** fdk-aac 软解一帧 ADTS */
-        void writeAac(byte[] data, int len) {
-            if (aacHandle == 0) return;
-            receivedBytes += len;
-            try {
-                short[] pcm = new short[1024 * 2];
-                int samples = AacDecoder.decode(aacHandle, data, len, pcm);
-                if (samples > 0) {
-                    byte[] out = new byte[samples * channels * 2];
-                    for (int i = 0; i < samples * channels; i++) {
-                        short v = pcm[i];
-                        out[i * 2] = (byte) (v & 0xFF);
-                        out[i * 2 + 1] = (byte) (v >> 8);
-                    }
-                    if (track != null) track.write(out, 0, out.length);
-                    writtenFrames += samples;
-                    decodedFrames++;
-                } else if (samples < 0) {
-                    addLog("aac 解码错误码: " + samples);
-                }
-            } catch (Throwable t) {
-                addLog("fdk-aac 解码错误: " + t.getMessage());
-            }
-        }
-
-        /** libopus 软解初始化 */
-        void startOpusSoft(int rate, int channels) {
-            opusHandle = OpusDecoder.init(rate, channels);
-            if (opusHandle != 0) {
-                addLog("libopus 软解就绪 (rate=" + rate + " ch=" + channels + ")");
-            } else {
-                addLog("libopus 软解初始化失败!");
-            }
-        }
-
-        /** libopus 软解一帧 */
-        void writeOpus(byte[] data, int len) {
-            if (opusHandle == 0) return;
-            receivedBytes += len;
-            try {
-                short[] pcm = new short[960 * 2]; // 最多 960 采样/声道
-                int samples = OpusDecoder.decode(opusHandle, data, len, pcm);
-                if (samples > 0) {
-                    byte[] out = new byte[samples * channels * 2];
-                    for (int i = 0; i < samples * channels; i++) {
-                        short v = pcm[i];
-                        out[i * 2] = (byte) (v & 0xFF);
-                        out[i * 2 + 1] = (byte) (v >> 8);
-                    }
-                    if (track != null) track.write(out, 0, out.length);
-                    writtenFrames += samples;
-                    decodedFrames++;
-                } else if (samples < 0) {
-                    addLog("opus 解码错误码: " + samples);
-                }
-            } catch (Throwable t) {
-                addLog("libopus 解码错误: " + t.getMessage());
-            }
-        }
 
         void setVolume(int volume) {
             if (track != null) {
@@ -1224,54 +901,6 @@ public class PlayerService extends Service {
             receivedBytes += len;
         }
 
-        void writeEncoded(byte[] data, int len) {
-            if (dec == null) return;
-            receivedBytes += len;
-            try {
-                int inIdx = dec.dequeueInputBuffer(20000);
-                if (inIdx < 0) return;
-                ByteBuffer ib = dec.getInputBuffer(inIdx);  // 每次获取最新 buffer（标准用法）
-                ib.clear();
-                ib.put(data, 0, len);
-                dec.queueInputBuffer(inIdx, 0, len, System.nanoTime() / 1000, 0);
-                while (true) {
-                    int outIdx = dec.dequeueOutputBuffer(info, 0);
-                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        // ignore
-                    } else if (outIdx >= 0) {
-                        ByteBuffer ob = dec.getOutputBuffer(outIdx);  // 每次获取最新 buffer
-                        ob.position(info.offset);
-                        ob.limit(info.offset + info.size);
-                        byte[] pcm = new byte[info.size];
-                        ob.get(pcm);
-                        if (track != null) track.write(pcm, 0, pcm.length);
-                        writtenFrames += info.size / (channels * 2);
-                        decodedFrames++;
-                        dec.releaseOutputBuffer(outIdx, false);
-                    } else {
-                        break;
-                    }
-                }
-            } catch (Throwable t) {
-                String msg = t.getMessage() != null ? t.getMessage() : t.toString();
-                // 详细日志：异常 + 前 3 行堆栈
-                String stack = "";
-                StackTraceElement[] st = t.getStackTrace();
-                for (int i = 0; i < Math.min(3, st.length); i++) stack += "  at " + st[i] + "\n";
-                if (!msg.equals(lastErr)) {
-                    lastErr = msg;
-                    lastErrCount = 1;
-                    addLog("解码错误: " + msg + "\n" + stack.trim());
-                } else {
-                    lastErrCount++;
-                    if (lastErrCount == 10 || lastErrCount % 100 == 0) {
-                        addLog("解码错误 (重复 " + lastErrCount + " 次): " + msg);
-                    }
-                }
-                Log.e(TAG, "decode error", t);
-            }
-        }
-
         /** 当前 AudioTrack 缓冲中未播放的毫秒数（实时） */
         int getBufferMs() {
             if (track == null) return 0;
@@ -1286,18 +915,6 @@ public class PlayerService extends Service {
                 try { track.stop(); } catch (Throwable ignored) {}
                 try { track.release(); } catch (Throwable ignored) {}
                 track = null;
-            }
-            if (dec != null) {
-                try { dec.stop(); dec.release(); } catch (Throwable ignored) {}
-                dec = null;
-            }
-            if (opusHandle != 0) {
-                try { OpusDecoder.destroy(opusHandle); } catch (Throwable ignored) {}
-                opusHandle = 0;
-            }
-            if (aacHandle != 0) {
-                try { AacDecoder.destroy(aacHandle); } catch (Throwable ignored) {}
-                aacHandle = 0;
             }
         }
     }
@@ -1521,147 +1138,17 @@ public class PlayerService extends Service {
         }
     }
 
-    /** 从 ADTS 头提取 AudioSpecificConfig (csd-0) —— 标准格式，audioObjectType 直接存值 */
-    private static byte[] buildCsdFromAdts(byte[] f) {
-        int b2 = f[2] & 0xFF;
-        int b3 = f[3] & 0xFF;
-        int profile = (b2 >> 6) & 0x03;      // 0=Main 1=LC 2=SSR 3=LTP
-        int sfIdx = (b2 >> 2) & 0x0F;
-        int chanCfg = ((b2 & 0x03) << 2) | ((b3 >> 6) & 0x03);
-        int objectType = profile + 1;        // AAC-LC = 2
-        // 标准 AudioSpecificConfig（5 字节，AAC-LC 的 GASpecificConfig 为 0）
-        byte[] csd = new byte[5];
-        csd[0] = (byte) ((objectType << 3) | (sfIdx >> 1));
-        csd[1] = (byte) (((sfIdx & 1) << 7) | (chanCfg << 3));
-        csd[2] = 0;
-        csd[3] = 0;
-        csd[4] = 0;
-        return csd;
-    }
-
-    /** 计算 AudioTrack 缓冲字节数（档位或自定义毫秒） */
-    private static int computeBufferBytes(int rate, int channels, String buffer, int mode, boolean isPcm) {
+    /** 计算 AudioTrack 缓冲字节数：PCM 路径下抖动由 PcmJitterBuffer / UDP 队列负责，AudioTrack 内部缓冲压到最小 */
+    private static int computeBufferBytes(int rate, int channels) {
         int chMask = channels >= 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
         int minBuf = AudioTrack.getMinBufferSize(rate, chMask, AudioFormat.ENCODING_PCM_16BIT);
-        if (isPcm) {
-            // PCM 路径：抖动由 PcmJitterBuffer / UDP 队列负责，AudioTrack 内部缓冲压到最小（仅满足播放）
-            return Math.max(minBuf, 4096);
-        }
-        int customMs = -1;
-        if (buffer != null && buffer.startsWith("custom:")) {
-            try {
-                customMs = Integer.parseInt(buffer.substring(7));
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        if (customMs > 0) {
-            return Math.max(minBuf, (int) Math.round(rate * 2.0 * (channels >= 2 ? 2 : 1) * customMs / 1000.0));
-        }
-        int mult = "low".equals(buffer) ? 2 : ("high".equals(buffer) ? 6 : (mode == 1 ? 2 : 4));
-        return Math.max(minBuf * mult, 8192);
+        return Math.max(minBuf, 4096);
     }
 
-    /** 创建带 csd-0 的 AAC 解码播放器 */
-    private AudioSink createSinkAac(int rate, int channels, String buffer, int mode, byte[] csd0) throws Exception {
-        AudioSink sink = new AudioSink();
-        currentSink = sink;
-        addLog("创建 AAC 解码器 (MediaFormat csd-0=" + csd0.length + "B, rate=" + rate + ", ch=" + channels + ")");
-        int chMask = channels >= 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
-        AudioTrack.Builder tb = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build())
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(chMask)
-                        .build())
-                .setBufferSizeInBytes(computeBufferBytes(rate, channels, buffer, mode, false))
-                .setTransferMode(AudioTrack.MODE_STREAM);
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
-            } catch (Throwable ignored) {
-            }
-        }
-        sink.track = tb.build();
-        sink.track.play();
-        sink.bufferMs = (int) Math.round(sink.track.getBufferSizeInFrames() * 1000.0 / rate);
-
-        MediaFormat fmt = MediaFormat.createAudioFormat("audio/mp4a-latm", rate, channels);
-        fmt.setByteBuffer("csd-0", ByteBuffer.wrap(csd0));
-        // 硬解可能需要显式参数
-        try {
-            fmt.setInteger(MediaFormat.KEY_CHANNEL_MASK,
-                    channels >= 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO);
-        } catch (Throwable ignored) {
-        }
-        try {
-            fmt.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-        } catch (Throwable ignored) {
-        }
-        try {
-            sink.dec = MediaCodec.createDecoderByType("audio/mp4a-latm");
-            addLog("AAC createDecoderByType OK");
-        } catch (Throwable t) {
-            addLog("AAC createDecoderByType 失败: " + t);
-            throw t;
-        }
-        try {
-            sink.dec.configure(fmt, null, null, 0);
-            addLog("AAC configure OK");
-            sink.dec.start();
-            addLog("AAC start OK");
-        } catch (Throwable t) {
-            addLog("AAC configure/start 失败: " + t);
-            throw t;
-        }
-        return sink;
-    }
-
-    /** 创建带 csd-0（OpusHead）的 OPUS 解码播放器 */
-    private AudioSink createSinkOpus(int rate, int channels, String buffer, int mode, byte[] opusHead) throws Exception {
+    private AudioSink createSink(int rate, int channels, String buffer, int mode) throws Exception {
         AudioSink sink = new AudioSink();
         currentSink = sink;
         int chMask = channels >= 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
-        AudioTrack.Builder tb = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build())
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(chMask)
-                        .build())
-                .setBufferSizeInBytes(computeBufferBytes(rate, channels, buffer, mode, false))
-                .setTransferMode(AudioTrack.MODE_STREAM);
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
-            } catch (Throwable ignored) {
-            }
-        }
-        sink.track = tb.build();
-        sink.track.play();
-        sink.bufferMs = (int) Math.round(sink.track.getBufferSizeInFrames() * 1000.0 / rate);
-
-        addLog("创建 OPUS 解码器 (MediaFormat csd-0=" + opusHead.length + "B)");
-        MediaFormat fmt = MediaFormat.createAudioFormat("audio/opus", rate, channels);
-        fmt.setByteBuffer("csd-0", ByteBuffer.wrap(opusHead));
-        sink.dec = MediaCodec.createDecoderByType("audio/opus");
-        sink.dec.configure(fmt, null, null, 0);
-        sink.dec.start();
-        addLog("OPUS 解码器已启动");
-        return sink;
-    }
-
-    private AudioSink createSink(int codecType, int rate, int channels, String buffer, int mode) throws Exception {
-        AudioSink sink = new AudioSink();
-        currentSink = sink;
-        int chMask = channels >= 2 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO;
-        int minBuf = AudioTrack.getMinBufferSize(rate, chMask, AudioFormat.ENCODING_PCM_16BIT);
 
         AudioTrack.Builder tb = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -1674,41 +1161,21 @@ public class PlayerService extends Service {
                         .setChannelMask(chMask)
                         .build())
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(computeBufferBytes(rate, channels, buffer, mode, codecType == 0));
+                .setBufferSizeInBytes(computeBufferBytes(rate, channels));
         // 低延迟模式（Android 8+ fast mixer 路径）
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
-            } catch (Throwable ignored) {
-            }
+        try {
+            tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
+        } catch (Throwable ignored) {
         }
         sink.track = tb.build();
         sink.track.play();
 
         // 记录实际缓冲（毫秒），供状态显示
         sink.bufferMs = (int) Math.round(sink.track.getBufferSizeInFrames() * 1000.0 / rate);
-
-        if (codecType != 0) {
-            String mime = codecType == 2 ? "audio/opus" : "audio/mp4a-latm";
-            addLog("创建 " + mime + " 解码器");
-            MediaFormat fmt = MediaFormat.createAudioFormat(mime, rate, channels);
-            sink.dec = MediaCodec.createDecoderByType(mime);
-            sink.dec.configure(fmt, null, null, 0);
-            sink.dec.start();
-            addLog(mime + " 解码器已启动");
-        }
         return sink;
     }
 
-    private void UtilLog(String msg) {
-        android.util.Log.d(TAG, msg);
-    }
-
     // ============ 工具 ============
-
-    private static String codecName(int c) {
-        return c == 1 ? "AAC" : (c == 2 ? "OPUS" : "PCM");
-    }
 
     private static boolean readFully(InputStream in, byte[] buf) throws IOException {
         int off = 0;
@@ -1718,54 +1185,6 @@ public class PlayerService extends Service {
             off += n;
         }
         return true;
-    }
-
-    private static long leInt(byte[] b, int off) {
-        return (b[off] & 0xFFL) | ((b[off + 1] & 0xFFL) << 8)
-                | ((b[off + 2] & 0xFFL) << 16) | ((b[off + 3] & 0xFFL) << 24);
-    }
-
-    /** 从流中读取一个完整 ADTS 帧 */
-    private boolean readAdtsFrame(InputStream in, byte[] frame) throws IOException {
-        int b = in.read();
-        if (b < 0) return false;
-        while (b != 0xFF) {
-            b = in.read();
-            if (b < 0) return false;
-        }
-        int b2 = in.read();
-        if (b2 < 0) return false;
-        while ((b2 & 0xF6) != 0xF0) {
-            b = b2;
-            b2 = in.read();
-            if (b2 < 0) return false;
-            if (b != 0xFF) {
-                b2 = in.read();
-                if (b2 < 0) return false;
-            }
-        }
-        int b3 = in.read(), b4 = in.read();
-        if (b3 < 0 || b4 < 0) return false;
-        int b5 = in.read(), b6 = in.read(), b7 = in.read();
-        if (b5 < 0 || b6 < 0 || b7 < 0) return false;
-        int frameLen = ((b3 & 0x03) << 11) | (b4 << 3) | ((b5 >> 5) & 0x07);
-        if (frameLen < 7 || frameLen > frame.length) {
-            return readAdtsFrame(in, frame);
-        }
-        frame[0] = (byte) 0xFF; frame[1] = (byte) b2; frame[2] = (byte) b3;
-        frame[3] = (byte) b4; frame[4] = (byte) b5; frame[5] = (byte) b6; frame[6] = (byte) b7;
-        int need = frameLen - 7, off = 7;
-        while (need > 0) {
-            int n = in.read(frame, off, need);
-            if (n < 0) return false;
-            off += n;
-            need -= n;
-        }
-        return true;
-    }
-
-    private static int frameLenFromAdts(byte[] f) {
-        return ((f[3] & 0x03) << 11) | ((f[4] & 0xFF) << 3) | ((f[5] >> 5) & 0x07);
     }
 
     private void emit(String state, String msg, String codec, int rate, int channels) {
@@ -1793,10 +1212,9 @@ public class PlayerService extends Service {
                         break;
                     }
                     AudioSink s = currentSink;
-                    DecoderEngine dec = currentDecoder;
                     AudioOut out = currentOut;
                     PcmJitterBuffer jb = currentJb;
-                    if (s == null && dec == null) continue;
+                    if (s == null) continue;
                     long now = System.currentTimeMillis();
                     // PCM 模式用"数据到达字节数"（反映发射端真实发送速率），编码模式用已写入字节
                     long bytes = jb != null ? jb.arrivedBytes : (s != null ? s.receivedBytes : 0);
@@ -1888,8 +1306,7 @@ public class PlayerService extends Service {
                 l.onStats(statTransport, statCodecName, statRate, statChannels, kbps,
                         audioMs, statJitterMs, latencyMs,
                         (int) ((currentSink != null ? currentSink.receivedBytes : 0) / 1024),
-                        (int) (currentDecoder != null ? currentDecoder.outputFrames()
-                                : (currentSink != null ? currentSink.decodedFrames : 0)),
+                        (int) (currentSink != null ? currentSink.decodedFrames : 0),
                         targetMs, dropped, underruns, output, logs);
             } catch (Throwable ignored) {
             }
@@ -1906,8 +1323,7 @@ public class PlayerService extends Service {
             i.putExtra(EXTRA_JITTER_MS, statJitterMs);
             i.putExtra(EXTRA_LATENCY_MS, latencyMs);
             i.putExtra(EXTRA_RX_KB, (int) ((currentSink != null ? currentSink.receivedBytes : 0) / 1024));
-            i.putExtra(EXTRA_DEC_FRAMES, currentDecoder != null ? currentDecoder.outputFrames()
-                    : (currentSink != null ? currentSink.decodedFrames : 0));
+            i.putExtra(EXTRA_DEC_FRAMES, currentSink != null ? currentSink.decodedFrames : 0);
             i.putExtra(EXTRA_TARGET_MS, targetMs);
             i.putExtra(EXTRA_DROPPED, dropped);
             i.putExtra(EXTRA_UNDERRUN, underruns);

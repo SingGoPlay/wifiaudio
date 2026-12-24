@@ -290,8 +290,6 @@ internal fun connectReceiver(context: Context, prefs: SharedPreferences): Boolea
     intent.putExtra(PlayerService.EXTRA_RECORD, if (FormState.recordEnabled) "1" else "0")
     intent.putExtra(PlayerService.EXTRA_RECORD_MINUTES, FormState.recordMinutes)
     intent.putExtra(PlayerService.EXTRA_MIC, if (FormState.micEnabled) "1" else "0")
-    intent.putExtra(PlayerService.EXTRA_DECODE_MODE, "auto")
-    intent.putExtra(PlayerService.EXTRA_DECODER_NAME, "")
     context.startForegroundService(intent)
     AppState.onPlayerState("connecting", "正在连接 $host:$port")
     return true
@@ -425,7 +423,7 @@ internal fun buildPreset(name: String): JSONObject {
 // ================= 更新检测 =================
 
 /** 比较版本号，latest 比 current 新时返回 true */
-private fun isNewer(latest: String, current: String): Boolean {
+internal fun isNewer(latest: String, current: String): Boolean {
     val l = latest.removePrefix("v").trim().split(".").mapNotNull { it.toIntOrNull() }
     val c = current.trim().split(".").mapNotNull { it.toIntOrNull() }
     for (i in 0 until maxOf(l.size, c.size)) {

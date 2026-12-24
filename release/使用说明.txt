@@ -1,12 +1,11 @@
 ════════════════════════════════════════
-  WiFiAudio 全家桶 v4.27（免费 · 无广告 · 不杀后台）
+  WiFiAudio 全家桶 v4.28（免费 · 无广告 · 不杀后台）
 ════════════════════════════════════════
 
 【组件说明】
 1. wifiaudio-ksu.zip         发送端模块（纯 KernelSU 模块，v3.12）
 2. WifiAudioReceiver.apk     接收端 App（另一台设备播放）
 3. WifiAudioManager.apk      管理 App（配置管理，root 直连）
-4. WifiAudioMicHook.apk      虚拟麦克风模块（LSPosed 模块，装在发射端）
 
 【快速上手】
 发送端（KernelSU）：
@@ -21,8 +20,7 @@
 虚拟麦克风（接收端麦克风送回发射端）：
   发射端准备：
   1. 刷入 v3.12 及以上的 wifiaudio-ksu.zip 并开启广播
-  2. 安装 WifiAudioMicHook.apk
-  3. 在 LSPosed 里启用「WiFiAudio 虚拟麦克风」，作用域勾选需要用它当麦克风的 App（例如微信、QQ、游戏）
+  2. 在 LSPosed 里启用「WiFiAudio 管理器」（已内置虚拟麦克风模块），作用域勾选需要用它当麦克风的 App（例如微信、QQ、游戏）
   4. 把这些 App 重新打开一遍
   接收端操作：
   5. 连接发射端后，打开「麦克风 → 麦克风转发」并授予录音权限

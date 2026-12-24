@@ -15,8 +15,8 @@ android {
         applicationId = "com.wifiaudio.receiver"
         minSdk = 26
         targetSdk = 36
-        versionCode = 427
-        versionName = "4.27"
+        versionCode = 428
+        versionName = "4.28"
     }
     buildTypes {
         release {
@@ -43,6 +43,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc06")

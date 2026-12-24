@@ -1,6 +1,6 @@
 # WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 最后更新：2026-12-24 ｜ 当前版本 **v4.27**（已提交 / 已发布：GitHub master + Release v4.27）
+> 最后更新：2026-12-24 ｜ 当前版本 **v4.28**（已提交 / 已发布：GitHub master + Release v4.28）
 > 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
@@ -20,7 +20,7 @@
 - 4.22 起 **三档 mode**：`balanced`（均衡）/ `turbo`（极致低延迟）/ `hifi`（极致高音质）、AAudio 修复。
 - 4.24 起两个 App 的界面改用 **Miuix 0.9.5-rc06**（top.yukonga.miuix.kmp）组件库重写，构建链升级为 AGP 9.5.3 / Gradle 9.9.3 / Kotlin 2.5.0 / Compose 1.13 / compileSdk 37.2 / JDK 21。
 - 4.25 起两个 App 同时提供 **Miuix** 与 **Material 3 Expressive（material3 1.5.0）** 两套界面，在外观设置里切换（SharedPreferences `ui_style` = `miuix` / `m3e`，默认 miuix）。
-- **版本号**：App 端必须统一 —— **4.27 / 427**（接收端 / 管理器 / 虚拟麦克风模块三个 APK）；模块 `module.prop` 独立版本线 —— **v3.12 / 312**。
+- **版本号**：App 端必须统一 —— **4.28 / 428**（接收端 / 管理器两个 APK，虚拟麦克风已并入管理器）；模块 `module.prop` 独立版本线 —— **v3.12 / 312**。
 
 ---
 
@@ -137,7 +137,7 @@ wifiaudio-github/
 ├── apps-android/                  ← 两个 Kotlin App（Gradle）
 │   ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 │   ├── receiver/                  ← 接收端（Kotlin+Compose+M3）
-│   │   ├── build.gradle.kts        (versionCode 427 / "4.27")
+│   │   ├── build.gradle.kts        (versionCode 428 / "4.28")
 │   │   └── src/main/
 │   │       ├── kotlin/.../MainActivity.kt     (~850 行，全部 UI + 状态)
 │   │       ├── java/.../PlayerService.java    (播放服务：TCP/UDP 播放、PcmJitterBuffer、统计)
@@ -146,7 +146,7 @@ wifiaudio-github/
 │   │       ├── java/.../{DecoderEngine,AsyncHardDecoder,SoftDecoderEngine,AacDecoder,OpusDecoder}.java  (4.18 遗留，PCM-only 下未用)
 │   │       └── jniLibs/{arm64-v8a,armeabi-v7a}/libwifiaudio_aaudio.so（+aac/opus 解码 .so）
 │   └── manager/                   ← 管理器（Kotlin+Compose+M3）
-│       ├── build.gradle.kts        (versionCode 427 / "4.27")
+│       ├── build.gradle.kts        (versionCode 428 / "4.28")
 │       └── src/main/kotlin/.../MainActivity.kt + java/.../RootShell.java
 ├── wifiaudio/
 │   ├── server/                    ← 发送端服务（Java，app_process 跑）
@@ -165,14 +165,10 @@ wifiaudio-github/
 │   │   ├── presets/{balanced,turbo,hifi,movie}.conf
 │   │   └── webroot/index.html     ← KernelSU WebUI（三档模式、预设、状态）
 │   ├── build_module.sh            ← 打 zip → wifiaudio-ksu-v3.9.zip（文件名是历史遗留，版本看 module.prop）
-│   └── receiver/（旧版 Java 接收端，保留备用）
-├── audiotest/                     ← 旧测试 App
 ├── original_artifacts/            ← 4.20 原始 zip/APK（逆向来源，别改）
 ├── release/                       ← 仓库内 release（zip + 使用说明；*.apk 被 .gitignore）
 ├── upload_release.sh              ← 一键发 Release（校验 versionName / 删同名资产再传 / sha256 比对）
-├── build_all.sh                   ← 老的一键脚本（用到旧 Java 接收端，基本不用）
-├── wifiaudio-manager/             ← 旧版 Java 管理器（不用）
-├── aac.aac / opus.opus / icon*.png / ksu_module_doc.*   ← 杂项/素材
+├── icon*.png / ksu_module_doc.*   ← 杂项/素材（aac.aac、opus.opus 已随旧解码链路删除）
 ```
 
 ---
@@ -272,7 +268,7 @@ cd /workspace/wifiaudio-github && \
   cp wifiaudio/wifiaudio-ksu-v3.9.zip /workspace/release/wifiaudio-ksu.zip
 ```
 
-校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='427' versionName='4.27'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.12 / 312`。
+校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='428' versionName='4.28'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.12 / 312`。
 
 ### JNI 重新编译（改 `wifiaudio/server/jni/aaudio_jni.c` 后）
 
@@ -313,7 +309,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 
 ### 改版本号要动的地方（App 端统一！）
 
-- `apps-android/receiver/build.gradle.kts` → `versionCode = 427` / `versionName = "4.27"`（manager / michook 同步）
+- `apps-android/receiver/build.gradle.kts` → `versionCode = 428` / `versionName = "4.28"`（manager 同步）
 - `apps-android/manager/build.gradle.kts` → 同上
 - `wifiaudio/module/module.prop` → `version=v3.11` / `versionCode=311`（独立版本线）
 - `PROJECT.md`、`README.md`（版本历史）、`release/使用说明.txt`、`upload_release.sh` 默认 TAG
@@ -333,7 +329,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
   QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
   ```
 - `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
-- 当前已发布：**v4.27**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.27 ，安装包使用 Moyle 签名）。
+- 当前已发布：**v4.28**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.28 ，安装包使用 Moyle 签名）。
 
 ---
 
@@ -347,6 +343,15 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
    - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
    - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
    - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+   - **2026-12-24（v4.28）精简与整合**：
+     - **michook 并入管理器 App**：`apps-android/michook` 删除，`MicHook/MicStream` 移到 `manager/.../manager/mic/`（包名 `com.wifiaudio.manager.mic`），管理器 manifest 加 `xposedmodule/xposeddescription/xposedminversion`，`assets/xposed_init` = `com.wifiaudio.manager.mic.MicHook`，`libs/xposed-api-82.jar` 为 compileOnly；管理器两套界面新增「虚拟麦克风」说明卡；不再单独发布 `WifiAudioMicHook.apk`。
+     - **删除死代码（约 6,600 行，代码量 16,156 → 9,504 行，-41%）**：旧 Java 接收端 `wifiaudio/receiver/`、旧管理器 `wifiaudio-manager/`、`audiotest/`、`build_all.sh`、`aac.aac`、`opus.opus`，接收端 4.18 遗留解码类（AacDecoder/OpusDecoder/AsyncHardDecoder/SoftDecoderEngine/DecoderEngine）及 PlayerService 中的编码流分支/ADTS 解析/解码器创建；`libwifiaudio_aac_decode.so`、`libwifiaudio_opus_decode.so`（arm64/v7）与 server/jni 旧编码 .so/.o/源码；接收端 APK 13.4MB → 11.0MB。
+     - **修复主线程阻塞 bug**：`PcmRecorder.endSession()` 原来在主线程用 `CountDownLatch.await(1500ms)` 等待封口（断开服务最坏卡主线程 1.5 秒），改为非阻塞发封口信号（写线程异步封口），另提供 `endSessionBlocking(timeoutMs)` 供后台线程/测试使用。
+     - **录制写入优化**：`PcmRecorder` 写入改用 8192B 复用缓冲池（`writePool`），避免每个音频包 new byte[]；队列满丢包日志改为首次 + 每 1MB 记一次（原取模判断会漏报/重报）。`PlayerService.stopPlayback()`（主线程调用）不再阻塞等录制封口。
+     - **管理器轮询合并 su 调用**：`RootShell.readStatusAndLog()` 一次 su 同时取 status.json 和 capture.log（以前每 3 秒起两次 su 进程），`ManagerModel.refresh` 改用该接口。
+     - **协议解析/ WAV 工具抽纯函数**：新增 `Protocol.java`（16 字节 WFAU 头解析/codec/mode 名称）、`WavUtil.java`（44 字节 WAV 头、分段字节、文件名）；`PlayerService.connectAndPlay` 与 `PcmRecorder` 改用它。
+     - **属性测试（9 个，JUnit4，JVM 单测 `gradle :receiver:testDebugUnitTest :manager:testDebugUnitTest` 全过）**：`WavProtocolPropertyTest`（WAV 头字段对任意 rate/ch/长度的一致性与 32 位上限钳制、分段字节单调且帧对齐且 ≤MAX、文件名去重、协议头随机字段 round-trip、非法头/通道回退）、`VersionPropertyTest`（版本比较）、`MicStreamTest`（47804 握手与字节顺序无损、无数据非阻塞返回 0、关闭后 -1、连接失败返回 false 回退硬件麦）；`tools/check_aaudio_deps.sh` 断言 aaudio .so 的 NEEDED 包含 libaaudio/liblog/libc/libm/libdl 且导出 `Java_com_wifiaudio_AaudioNative_open`（v4.22 闪退回归）。
+
    - **2026-12-24（v4.27）虚拟麦克风（方案 A）**：接收端可把本机麦克风经 WiFi 实时回传给发射端，发射端 App 的 `AudioRecord` 输入改由网络麦克风提供（硬件麦克风不再使用；接收端不在线时自动回退）。
      - 发射端服务 `MicServer.java`：上行 TCP `tcp_port + 3`（默认 47803），协议头 16 字节 WFAU（rate、channels 1/2、bits 16）+ 连续 PCM16；环形缓冲 2 秒单声道 48k 样本；本机拉流端口 `127.0.0.1:47804`（请求 12 字节 `WFMC` + rate LE + channels + bytes=2 + 2 保留；在线回 16 字节 WFAU 头并按请求 rate/channels 实时输出 20ms 一包，不在线回 `NOAU` 立即断开，上行超时 1.5s 或断开时踢掉所有本地拉流让 App 回退）。status.json 新增 `micUplink` / `micClients`。
      - 接收端 `PlayerService`：新增 `ACTION_SET_MIC` / `EXTRA_MIC`（CONNECT 也带）；`micUplinkLoop` 用 `AudioRecord(VOICE_COMMUNICATION, 48000/16000 回退, 单声道, PCM16)` + 尽力开启 `AcousticEchoCanceler`，20ms 一包写给发射端 `tcp_port + 3`；断开/关闭/重连自动停止重试。manifest 增加 `RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`，服务声明 `foregroundServiceType="mediaPlayback|microphone"`；Miuix 与 M3E 界面新增「麦克风 → 麦克风转发」开关（`mic_enabled`，运行时申请录音权限）。
@@ -360,6 +365,28 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 6. 想做的方向：液态玻璃（Mochi / Haze 模糊）、更多 M3 Expressive 细节。
 
 ---
+
+## 8.5 隐式不变量（审查结果）
+
+| 不变量 | 状态 |
+|---|---|
+| 16 字节 WFAU 头 magic 必须为 `WFAU`，rate 小端，channels 0 回退 2，codec 0=PCM | 已测（WavProtocolPropertyTest） |
+| TCP 头之后是裸 PCM；UDP 包 = 4 字节大端 seq + payload ≤1200B；格式头每 1s 重发、6s 无心跳踢出 | 代码审查通过（未做 JVM 属性测试，需真机/假发送端集成） |
+| WAV 头 RIFF 长度 = 36+data（≤0xFFFFFFFF），data 长度 ≤0xFFFFFFFF，byteRate=rate*ch*2，blockAlign=ch*2 | 已测（随机 500 组） |
+| 录制分段字节 = rate*ch*2*N*60 且 ≤ MAX_DATA_BYTES(0xF0000000)、按帧对齐 | 已测 |
+| 录制文件名同一秒内不重名（追加 `_2`…） | 已测 |
+| `PcmRecorder.endSession()` 不在主线程阻塞（v4.28 修复）；封口异步完成 | 已改代码 + 结构审查 |
+| 录制每包写入必须拷贝（网络缓冲复用）且在队列满/失败路径都要归还缓冲池，避免泄漏 | 已代码审查（write 路径全部 recycle，openSink 失败分支已补 recycle） |
+| aaudio .so 的 NEEDED 必须含 libaaudio/liblog/libc/libm/libdl，JNI 入口符号必须存在 | `tools/check_aaudio_deps.sh` 校验通过（v4.22 回归） |
+| AAudio 打开失败/原生库未加载时回退 AudioTrack，不抛 UnsatisfiedLinkError | Java 侧 `AaudioNative.isLoaded()` + try/catch（代码审查；需真机注入失败场景才能验证） |
+| 版本号三处（receiver/manager/build.gradle.kts、module.prop、用 git tag）一致：4.28/428、v3.12/312 | 构建产物 aapt badging + unzip module.prop 已核对 |
+| `isNewer(latest, current)` 仅在 latest 数值更大时为真，tag 可带 v 前缀 | 已测 |
+| `MicStream.readBytes` 单次返回整帧、顺序无损；关闭/停止后返回 -1 触发 AudioRecord 回退 | 已测（MicStreamTest） |
+| `MicStream` 连接失败/发射端回 `NOAU` 时必须回退硬件麦克风（不劫持录音） | 已测（connectFailureReturnsFalse）；NOAU 逻辑在 MicStream.startNetwork 中读取前 4 字节判断 |
+| 管理器状态轮询一次 su 调用同时取 status + log，分隔符 `__WFA_DELIM__` 不破坏 JSON（status 截到分隔符前） | 代码审查（RootShell.readStatusAndLog） |
+| 录制/上行/play 线程停止后必须释放 AudioRecord/Socket，避免麦克风被占用(绿点不消) | 代码审查：micUplinkLoop finally release/close；PcmRecorder 无原生资源 |
+| 反例记录：`WavUtil.wavHeader` 对 data>0xFFFFFFFF 会钳制到最大值（RIFF 不再是 36+data），录音实际受 MAX_DATA_BYTES 限制不会触发 | 测试已覆盖该钳制分支 |
+| 反例记录：AudioRecord hook 只覆盖 `AudioRecord.read/startRecording/stop/release/getRecordingState`，不覆盖 MediaRecorder / AAudio 原生录音 / 基带电话 | 文档已注明，属能力边界而非 bug |
 
 ## 9. 给新 AI 的提醒
 

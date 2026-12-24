@@ -20,4 +20,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "wifiaudio-android"
-include(":receiver", ":manager", ":michook")
+include(":receiver", ":manager")

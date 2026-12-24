@@ -22,7 +22,7 @@
 | 📊 实时统计 | 协议/编码/采样/码率/缓冲/**实时延迟**/跳帧/下溢（接收端每秒刷新） |
 | 🔊 测试音 | 1kHz 正弦波验证扬声器链路 |
 | 🌙 夜间模式 | 深色/浅色一键切换 |
-| 🎙 虚拟麦克风 | 接收端可把本机麦克风经 WiFi 回传给发射端，发射端 App 的录音输入改用接收端麦克风（需在发射端安装并启用 LSPosed 模块 `WifiAudioMicHook.apk`） |
+| 🎙 虚拟麦克风 | 接收端可把本机麦克风经 WiFi 回传给发射端，发射端 App 的录音输入改用接收端麦克风（管理器 App 已内置 LSPosed 模块，在 LSPosed 里启用「WiFiAudio 管理器」并勾选目标 App） |
 | ⏺ PCM 录制 | 接收端可把收到的 PCM 音频录成 WAV，保存到 Music/WiFiAudio，分段时长可选 1/5/15/30/60 分钟或自定义 1–360 分钟 |
 | 🎛 控制中心磁贴 | 管理器 App 提供快捷设置磁贴（WiFiAudio 发射），控制中心一键开启/关闭发射端 |
 | 🔋 默认省电 | 默认关闭，零进程零功耗 |
@@ -78,9 +78,7 @@ release/
 ├── apps-android/        新版 App（Kotlin + Compose + miuix，Gradle 构建）
 │   ├── receiver/        接收端
 │   └── manager/         发射端管理器
-├── audiotest/           解码链路测试 App
 ├── release/             发行版安装包
-└── build_all.sh         一键构建（命令行链路）
 ```
 
 ## 🛠️ 从源码构建
@@ -109,6 +107,7 @@ gradle :receiver:assembleRelease :manager:assembleRelease
 
 | 版本 | 里程碑 |
 |---|---|
+| v4.28 | 虚拟麦克风并入管理器 App（删除独立 WifiAudioMicHook.apk）；删除旧 Java 接收端/旧管理器/audiotest/接收端遗留解码链路（约 6,600 行，代码量 -41%，接收端 APK 13.4→11.0MB）；修复录制封口阻塞主线程 1.5s；录制缓冲池化；管理器状态+日志合并为一次 su 调用；新增 9 个属性测试（WAV/协议/版本/麦克风流）与 aaudio 依赖检查脚本；版本号 4.28（428） |
 | v4.27 | 新增「虚拟麦克风」：接收端麦克风经 WiFi 回传，发射端通过 LSPosed 模块 `WifiAudioMicHook.apk` hook `AudioRecord`，让发射端 App 把接收端麦克风当自己的麦克风（发射端硬件麦克风不再使用，接收端离线自动回退）；模块 v3.12（312）；版本号 4.27（427） |
 | v4.26 | 接收端新增 PCM 录制为 WAV，保存到 Music/WiFiAudio，可按 1/5/15/30/60 分钟或自定义分钟数自动分段；版本号 4.26（426） |
 | v4.25 | 接收端 / 管理器新增 **Material 3 Expressive** 界面，与 Miuix 二选一（外观 → 界面风格）；接收端「实时状态」置顶并按连接结果着色（播放绿 / 失败红 / 未连接灰）；版本号 4.25（425） |
