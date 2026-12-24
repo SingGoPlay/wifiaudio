@@ -15,8 +15,8 @@ android {
         applicationId = "com.wifiaudio.manager"
         minSdk = 26
         targetSdk = 36
-        versionCode = 426
-        versionName = "4.26"
+        versionCode = 427
+        versionName = "4.27"
     }
     buildTypes {
         release {

@@ -11,11 +11,11 @@
 set -e
 TOKEN=${GH_TOKEN:?请设置 GH_TOKEN 环境变量（GitHub Personal Access Token）}
 REPO="SingGoPlay/wifiaudio"
-TAG="${1:-v4.26}"
+TAG="${1:-v4.27}"
 BODY="${2:-WiFiAudio 发行版}"
 cd "$(dirname "$0")"
 
-FILES="release/WifiAudioReceiver.apk release/WifiAudioManager.apk release/wifiaudio-ksu.zip"
+FILES="release/WifiAudioReceiver.apk release/WifiAudioManager.apk release/WifiAudioMicHook.apk release/wifiaudio-ksu.zip"
 
 # ---------- 0. 版本号校验（防呆：release/ 里可能残留旧版 APK）----------
 VER="${TAG#v}"
@@ -34,7 +34,7 @@ for c in $(command -v aapt 2>/dev/null) /workspace/android-sdk/build-tools/*/aap
 done
 echo "【版本校验】目标版本 $VER"
 if [ -n "$AAPT" ]; then
-  for f in release/WifiAudioReceiver.apk release/WifiAudioManager.apk; do
+  for f in release/WifiAudioReceiver.apk release/WifiAudioManager.apk release/WifiAudioMicHook.apk; do
     [ -f "$f" ] || { echo "✗ 缺少 $f"; exit 1; }
     got=$($AAPT dump badging "$f" 2>/dev/null | head -1 | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
     if [ "$got" != "$VER" ]; then

@@ -129,6 +129,9 @@ public final class Main {
             Util.log("Main", "step3 done");
             final DiscoveryServer discoveryServer = new DiscoveryServer(config.tcpPort());
             discoveryServer.start();
+            final MicServer micServer = new MicServer(config.tcpPort() + MicServer.UPLINK_PORT_OFFSET);
+            micServer.start();
+            Util.log("Main", "虚拟麦克风服务: uplink=" + (config.tcpPort() + MicServer.UPLINK_PORT_OFFSET) + " local=" + MicServer.LOCAL_PORT);
             Util.log("Main", "step4/5: mixer setup (codec=" + Status.codec + ") ...");
             mixer.addSink(streamServer);
             mixer.addSink(httpServer);
@@ -206,6 +209,7 @@ public final class Main {
                         callCapture3.stop();
                     }
                     try {
+                        micServer.stop();
                         discoveryServer.stop();
                         udpServer.stop();
                         streamServer.stop();

@@ -34,6 +34,8 @@ public final class Status {
     public static volatile String transport = "tcp";
     public static volatile int udpClients = 0;
     public static volatile int udpPort = 48800;
+    public static volatile boolean micUplink = false;
+    public static volatile int micClients = 0;
 
     public static void setTcpClients(int i) {
         tcpClients = i;
@@ -94,6 +96,8 @@ public final class Status {
             jSONObject.put("captureLatencyMs", captureLatencyMs);
             jSONObject.put("recordBufferFrames", recordBufferFrames);
             jSONObject.put("mixerDispatchUs", mixerDispatchUs);
+            jSONObject.put("micUplink", micUplink);
+            jSONObject.put("micClients", micClients);
             jSONObject.put("ip", Util.getLocalIp());
             jSONObject.put("uptimeSec", running ? (System.currentTimeMillis() - startTime) / 1000 : 0L);
         } catch (Exception unused) {
@@ -129,6 +133,8 @@ public final class Status {
             jSONObject.put("captureLatencyMs", captureLatencyMs);
             jSONObject.put("recordBufferFrames", recordBufferFrames);
             jSONObject.put("mixerDispatchUs", mixerDispatchUs);
+            jSONObject.put("micUplink", micUplink);
+            jSONObject.put("micClients", micClients);
             jSONObject.put("ip", Util.getLocalIp());
             jSONObject.put("uptimeSec", running ? (System.currentTimeMillis() - startTime) / 1000 : 0L);
         } catch (Exception unused) {

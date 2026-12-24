@@ -213,6 +213,7 @@ object FormState {
     var recordMinutes by mutableStateOf(5)
     var recordCustomMode by mutableStateOf(false)
     var recordCustomText by mutableStateOf("5")
+    var micEnabled by mutableStateOf(false)
 }
 
 internal val RECORD_PRESETS = listOf(1, 5, 15, 30, 60)
@@ -232,6 +233,7 @@ internal fun loadFormFromPrefs(prefs: SharedPreferences) {
     FormState.recordMinutes = savedMinutes
     FormState.recordCustomMode = prefs.getBoolean("record_custom", false) || savedMinutes !in RECORD_PRESETS
     FormState.recordCustomText = savedMinutes.toString()
+    FormState.micEnabled = prefs.getBoolean("mic_enabled", false)
 }
 
 /** 把表单保存的地址、端口和选项写回 SharedPreferences */
@@ -246,6 +248,7 @@ internal fun saveFormToPrefs(prefs: SharedPreferences) {
         .putString("last_custom_ms", FormState.customMs)
         .putInt("last_volume", FormState.volume)
         .putBoolean("last_reconnect", FormState.autoReconnect)
+        .putBoolean("mic_enabled", FormState.micEnabled)
         .apply()
 }
 
@@ -286,6 +289,7 @@ internal fun connectReceiver(context: Context, prefs: SharedPreferences): Boolea
     intent.putExtra(PlayerService.EXTRA_AUTORECONNECT, if (FormState.autoReconnect) "1" else "0")
     intent.putExtra(PlayerService.EXTRA_RECORD, if (FormState.recordEnabled) "1" else "0")
     intent.putExtra(PlayerService.EXTRA_RECORD_MINUTES, FormState.recordMinutes)
+    intent.putExtra(PlayerService.EXTRA_MIC, if (FormState.micEnabled) "1" else "0")
     intent.putExtra(PlayerService.EXTRA_DECODE_MODE, "auto")
     intent.putExtra(PlayerService.EXTRA_DECODER_NAME, "")
     context.startForegroundService(intent)
@@ -313,6 +317,22 @@ internal fun applyRecordSettings(context: Context, prefs: SharedPreferences) {
 internal fun needsLegacyStoragePermission(context: Context): Boolean {
     return Build.VERSION.SDK_INT < 29 &&
         context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+}
+
+/** 保存麦克风转发开关；正在连接时同时通知播放服务立即生效 */
+internal fun applyMicSettings(context: Context, prefs: SharedPreferences) {
+    prefs.edit().putBoolean("mic_enabled", FormState.micEnabled).apply()
+    if (AppState.connected) {
+        val intent = Intent(context, PlayerService::class.java)
+            .setAction(PlayerService.ACTION_SET_MIC)
+            .putExtra(PlayerService.EXTRA_MIC, if (FormState.micEnabled) "1" else "0")
+        context.startService(intent)
+    }
+}
+
+/** 麦克风转发需要录音权限（Android 6+ 运行时申请） */
+internal fun needsMicPermission(context: Context): Boolean {
+    return context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
 }
 
 internal fun disconnectReceiver(context: Context) {

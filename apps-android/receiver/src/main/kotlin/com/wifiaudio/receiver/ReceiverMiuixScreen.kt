@@ -166,6 +166,29 @@ private fun MiuixReceiverScreen(
         }
     }
 
+    fun setMicEnabled(on: Boolean) {
+        FormState.micEnabled = on
+        applyMicSettings(context, prefs)
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            setMicEnabled(true)
+            notify("已开启麦克风转发")
+        } else {
+            notify("没有麦克风权限，无法转发")
+        }
+    }
+
+    fun toggleMic(on: Boolean) {
+        if (on && needsMicPermission(context)) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            setMicEnabled(on)
+            notify(if (on) "已开启麦克风转发" else "已关闭麦克风转发")
+        }
+    }
+
     LaunchedEffect(Unit) {
         snapshotFlow { recordMinField.text.toString() }.collect { text ->
             if (FormState.recordCustomText != text) {
@@ -559,6 +582,33 @@ private fun MiuixReceiverScreen(
                     }
                     Text(
                         text = "文件保存到 Music/WiFiAudio，文件名包含开始录制的时间",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    )
+                }
+            }
+
+            item(key = "micTitle") { SmallTitle("麦克风") }
+            item(key = "micCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    SwitchPreference(
+                        title = "麦克风转发",
+                        summary = when {
+                            !FormState.micEnabled -> "使用发射端自己的麦克风"
+                            AppState.connected -> "本机麦克风的声音正在送往发射端"
+                            else -> "连接后开始转发"
+                        },
+                        checked = FormState.micEnabled,
+                        onCheckedChange = { on -> toggleMic(on) },
+                    )
+                    Text(
+                        text = "开启后发射端 App 录音会使用本机麦克风，发射端硬件麦克风不再使用；在发射端安装并启用 WiFiAudio 虚拟麦克风模块后生效",
                         style = MiuixTheme.textStyles.footnote2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),

@@ -12,7 +12,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.AudioTrack;
+import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
@@ -23,6 +26,7 @@ import android.util.Log;
 import java.io.IOException;
 import java.io.File;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -48,6 +52,7 @@ public class PlayerService extends Service {
 
     public static final String ACTION_CONNECT = "com.wifiaudio.receiver.CONNECT";
     public static final String ACTION_SET_RECORDING = "com.wifiaudio.receiver.SET_RECORDING";
+    public static final String ACTION_SET_MIC = "com.wifiaudio.receiver.SET_MIC";
     public static final String ACTION_STOP = "com.wifiaudio.receiver.STOP";
     public static final String ACTION_TEST_TONE = "com.wifiaudio.receiver.TEST_TONE";
     public static final String ACTION_VOLUME = "com.wifiaudio.receiver.SET_VOLUME";
@@ -62,6 +67,7 @@ public class PlayerService extends Service {
     public static final String EXTRA_AUTORECONNECT = "autoreconnect"; // 1=断线重连
     public static final String EXTRA_RECORD = "record";           // 1=录制收到的原始 PCM 为 WAV
     public static final String EXTRA_RECORD_MINUTES = "record_minutes"; // 录制分段时长（分钟）
+    public static final String EXTRA_MIC = "mic";                  // 1=把本机麦克风转发到发射端
 
     public static final String ACTION_STATE = "com.wifiaudio.receiver.STATE";
     public static final String EXTRA_STATE = "state";
@@ -122,6 +128,12 @@ public class PlayerService extends Service {
     private volatile boolean recordEnabled = false;
     private volatile int recordMinutes = 5;
     private volatile boolean recordSession = false;
+    private volatile boolean micEnabled = false;
+    private volatile Thread micThread;
+    private volatile Socket micSocket;
+    private volatile AudioRecord micRecord;
+    private volatile String lastHost = null;
+    private volatile int lastPort = 47800;
     // 统计
     private volatile String statTransport = "-";
     private volatile String statCodecName = "-";
@@ -208,6 +220,18 @@ public class PlayerService extends Service {
             applyRecordingSetting(on, minutes);
             return START_NOT_STICKY;
         }
+        if (ACTION_SET_MIC.equals(action)) {
+            boolean on = "1".equals(intent.getStringExtra(EXTRA_MIC));
+            boolean changed = micEnabled != on;
+            micEnabled = on;
+            addLog(on ? "麦克风转发已开启" : "麦克风转发已关闭");
+            if (on) {
+                if (running && lastHost != null) startMicUplink(lastHost, lastPort);
+            } else {
+                stopMicUplink();
+            }
+            return START_NOT_STICKY;
+        }
         if (ACTION_VOLUME.equals(action)) {
             volume = intent.getIntExtra(EXTRA_VOLUME, 100);
             // 实时应用到当前输出
@@ -240,6 +264,9 @@ public class PlayerService extends Service {
             recordEnabled = "1".equals(intent.getStringExtra(EXTRA_RECORD));
             recordMinutes = clampRecordMinutes(intent.getIntExtra(EXTRA_RECORD_MINUTES, recordMinutes));
             if (recorder != null) recorder.setIntervalMinutes(recordMinutes);
+            micEnabled = "1".equals(intent.getStringExtra(EXTRA_MIC));
+            lastHost = ip;
+            lastPort = port;
             startPlayback(ip, port, transport, buffer);
         }
         return START_NOT_STICKY;
@@ -316,6 +343,7 @@ public class PlayerService extends Service {
     private synchronized void stopPlayback() {
         userStopped = true;
         running = false;
+        stopMicUplink();
         stopRecordingSession();
         if (worker != null) {
             worker.interrupt();
@@ -357,6 +385,136 @@ public class PlayerService extends Service {
         }
         updateNotification("已停止");
         emit("stopped", "已停止", null, 0, 0);
+    }
+
+    // ============ 麦克风转发（接收端 → 发射端，虚拟麦克风上行） ============
+
+    private synchronized void startMicUplink(final String ip, final int tcpPort) {
+        if (!micEnabled) return;
+        if (micThread != null && micThread.isAlive()) return;
+        micThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                micUplinkLoop(ip, tcpPort);
+            }
+        }, "mic-uplink");
+        micThread.setDaemon(true);
+        micThread.start();
+    }
+
+    private void stopMicUplink() {
+        Thread t = micThread;
+        if (t != null) t.interrupt();
+        Socket s = micSocket;
+        micSocket = null;
+        if (s != null) {
+            try { s.close(); } catch (Throwable ignored) {}
+        }
+        AudioRecord r = micRecord;
+        micRecord = null;
+        if (r != null) {
+            try { r.stop(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void micUplinkLoop(String ip, int tcpPort) {
+        int targetPort = tcpPort + 3;
+        while (running && micEnabled && !userStopped) {
+            Socket sock = null;
+            AudioRecord rec = null;
+            AcousticEchoCanceler aec = null;
+            try {
+                sock = new Socket();
+                sock.connect(new InetSocketAddress(ip, targetPort), 3000);
+                sock.setTcpNoDelay(true);
+
+                int[] rates = {48000, 16000};
+                int usedRate = 0;
+                for (int rate : rates) {
+                    int minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    if (minBuf <= 0) continue;
+                    int bufBytes = Math.max(minBuf * 2, (rate / 50) * 2 * 4);
+                    try {
+                        AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+                        if (r.getState() != AudioRecord.STATE_INITIALIZED) {
+                            try { r.release(); } catch (Throwable ignored) {}
+                            continue;
+                        }
+                        r.startRecording();
+                        if (r.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                            try { r.release(); } catch (Throwable ignored) {}
+                            continue;
+                        }
+                        rec = r;
+                        usedRate = rate;
+                        break;
+                    } catch (Throwable t) {
+                        addLog("麦克风打开失败 @" + rate + "Hz: " + t);
+                    }
+                }
+                if (rec == null) throw new IOException("AudioRecord 初始化失败");
+                micRecord = rec;
+
+                try {
+                    if (AcousticEchoCanceler.isAvailable()) {
+                        aec = AcousticEchoCanceler.create(rec.getAudioSessionId());
+                        if (aec != null) aec.setEnabled(true);
+                    }
+                } catch (Throwable ignored) {}
+
+                OutputStream out = sock.getOutputStream();
+                byte[] header = new byte[16];
+                header[0] = 'W'; header[1] = 'F'; header[2] = 'A'; header[3] = 'U';
+                header[4] = 1; header[5] = 0;
+                header[6] = (byte) (usedRate & 0xFF);
+                header[7] = (byte) ((usedRate >> 8) & 0xFF);
+                header[8] = (byte) ((usedRate >> 16) & 0xFF);
+                header[9] = (byte) ((usedRate >> 24) & 0xFF);
+                header[10] = 1;
+                header[11] = 16;
+                out.write(header);
+                out.flush();
+                micSocket = sock;
+                addLog("麦克风转发已连接: " + ip + ":" + targetPort + " (" + usedRate + "Hz/1ch)");
+
+                int chunk = Math.max(160, usedRate / 50);
+                short[] pcm = new short[chunk];
+                byte[] bytes = new byte[chunk * 2];
+                while (running && micEnabled && !userStopped) {
+                    int n = rec.read(pcm, 0, chunk);
+                    if (n <= 0) {
+                        if (n < 0) break;
+                        continue;
+                    }
+                    int b = 0;
+                    for (int i = 0; i < n; i++) {
+                        short v = pcm[i];
+                        bytes[b++] = (byte) (v & 0xFF);
+                        bytes[b++] = (byte) ((v >> 8) & 0xFF);
+                    }
+                    out.write(bytes, 0, b);
+                    out.flush();
+                }
+            } catch (Throwable t) {
+                if (running && micEnabled) addLog("麦克风转发连接中断: " + t.getMessage());
+            } finally {
+                micRecord = null;
+                if (aec != null) {
+                    try { aec.release(); } catch (Throwable ignored) {}
+                }
+                if (rec != null) {
+                    try { rec.stop(); } catch (Throwable ignored) {}
+                    try { rec.release(); } catch (Throwable ignored) {}
+                }
+                if (sock != null) {
+                    try { sock.close(); } catch (Throwable ignored) {}
+                }
+                if (micSocket == sock) micSocket = null;
+            }
+            if (!(running && micEnabled && !userStopped)) break;
+            try { Thread.sleep(800); } catch (InterruptedException e) { break; }
+        }
     }
 
     private void connectAndPlay(String ip, int port, String transport, String buffer) {
@@ -408,6 +566,10 @@ public class PlayerService extends Service {
             statJitterMs = 0;
             startStatsThread();
 
+            if (micEnabled) {
+                startMicUplink(ip, port);
+            }
+
             if (useUdp) {
                 socket.close();
                 socket = null;
@@ -422,6 +584,7 @@ public class PlayerService extends Service {
                 updateNotification("连接失败");
             }
         } finally {
+            stopMicUplink();
             stopRecordingSession();
             try {
                 if (socket != null) socket.close();

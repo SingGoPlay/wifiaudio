@@ -1,11 +1,12 @@
 ════════════════════════════════════════
-  WiFiAudio 全家桶 v4.26（免费 · 无广告 · 不杀后台）
+  WiFiAudio 全家桶 v4.27（免费 · 无广告 · 不杀后台）
 ════════════════════════════════════════
 
-【三件套说明】
-1. wifiaudio-ksu.zip         发送端模块（纯 KernelSU 模块，v3.11）
+【组件说明】
+1. wifiaudio-ksu.zip         发送端模块（纯 KernelSU 模块，v3.12）
 2. WifiAudioReceiver.apk     接收端 App（另一台设备播放）
 3. WifiAudioManager.apk      管理 App（配置管理，root 直连）
+4. WifiAudioMicHook.apk      虚拟麦克风模块（LSPosed 模块，装在发射端）
 
 【快速上手】
 发送端（KernelSU）：
@@ -16,6 +17,17 @@
 接收端：
   1. 装 WifiAudioReceiver.apk
   2. 自动发现附近设备，或填 IP → 连接 → 出声
+
+虚拟麦克风（接收端麦克风送回发射端）：
+  发射端准备：
+  1. 刷入 v3.12 及以上的 wifiaudio-ksu.zip 并开启广播
+  2. 安装 WifiAudioMicHook.apk
+  3. 在 LSPosed 里启用「WiFiAudio 虚拟麦克风」，作用域勾选需要用它当麦克风的 App（例如微信、QQ、游戏）
+  4. 把这些 App 重新打开一遍
+  接收端操作：
+  5. 连接发射端后，打开「麦克风 → 麦克风转发」并授予录音权限
+  发射端 App 录音时会使用接收端的麦克风声音；接收端关闭转发或断线后自动回到发射端自己的麦克风
+  只对走 AudioRecord 的 App 生效，运营商电话不能替换
 
 录制音频（接收端）：
   接收端 → 录制 → 打开「录制音频」，收到的 PCM 会保存为 WAV 文件
