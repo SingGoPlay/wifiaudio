@@ -15,8 +15,8 @@ android {
         applicationId = "com.wifiaudio.receiver"
         minSdk = 26
         targetSdk = 36
-        versionCode = 425
-        versionName = "4.25"
+        versionCode = 426
+        versionName = "4.26"
     }
     buildTypes {
         release {

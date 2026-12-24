@@ -1,7 +1,10 @@
 package com.wifiaudio.receiver
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,6 +115,7 @@ private fun MiuixReceiverScreen(
     val portField = rememberTextFieldState(FormState.port)
     val customMsField = rememberTextFieldState(FormState.customMs)
     val presetNameField = rememberTextFieldState("")
+    val recordMinField = rememberTextFieldState(FormState.recordCustomText)
 
     fun notify(message: String) {
         scope.launch {
@@ -137,6 +141,47 @@ private fun MiuixReceiverScreen(
     }
     LaunchedEffect(FormState.customMs) {
         if (customMsField.text.toString() != FormState.customMs) customMsField.setTextAndPlaceCursorAtEnd(FormState.customMs)
+    }
+
+    fun setRecordEnabled(on: Boolean) {
+        FormState.recordEnabled = on
+        applyRecordSettings(context, prefs)
+    }
+
+    val recordPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            setRecordEnabled(true)
+            notify("已开启录制")
+        } else {
+            notify("没有存储权限，无法保存到公共目录")
+        }
+    }
+
+    fun toggleRecord(on: Boolean) {
+        if (on && needsLegacyStoragePermission(context)) {
+            recordPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            setRecordEnabled(on)
+            notify(if (on) "已开启录制" else "已关闭录制")
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { recordMinField.text.toString() }.collect { text ->
+            if (FormState.recordCustomText != text) {
+                FormState.recordCustomText = text
+                val m = text.trim().toIntOrNull()
+                if (m != null && m in 1..360 && m != FormState.recordMinutes) {
+                    FormState.recordMinutes = m
+                    applyRecordSettings(context, prefs)
+                }
+            }
+        }
+    }
+    LaunchedEffect(FormState.recordCustomText) {
+        if (recordMinField.text.toString() != FormState.recordCustomText) {
+            recordMinField.setTextAndPlaceCursorAtEnd(FormState.recordCustomText)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -459,6 +504,64 @@ private fun MiuixReceiverScreen(
                             presetNameError = ""
                             showPresetDialog = true
                         },
+                    )
+                }
+            }
+
+            item(key = "recordTitle") { SmallTitle("录制") }
+            item(key = "recordCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                ) {
+                    SwitchPreference(
+                        title = "录制音频",
+                        summary = when {
+                            !FormState.recordEnabled -> "把收到的 PCM 数据保存为 WAV 文件"
+                            AppState.connected -> "正在录制，关闭开关或断开连接时保存当前文件"
+                            else -> "连接后开始录制"
+                        },
+                        checked = FormState.recordEnabled,
+                        onCheckedChange = { on -> toggleRecord(on) },
+                    )
+                    OverlayDropdownPreference(
+                        title = "分段时长",
+                        summary = "每 ${FormState.recordMinutes} 分钟保存一个文件",
+                        items = listOf("1 分钟", "5 分钟", "15 分钟", "30 分钟", "60 分钟", "自定义"),
+                        selectedIndex = if (FormState.recordCustomMode) 5
+                        else RECORD_PRESETS.indexOf(FormState.recordMinutes).coerceAtLeast(0),
+                        onSelectedIndexChange = { idx ->
+                            if (idx < RECORD_PRESETS.size) {
+                                FormState.recordCustomMode = false
+                                FormState.recordMinutes = RECORD_PRESETS[idx]
+                                FormState.recordCustomText = FormState.recordMinutes.toString()
+                            } else {
+                                FormState.recordCustomMode = true
+                                FormState.recordCustomText = FormState.recordMinutes.toString()
+                            }
+                            applyRecordSettings(context, prefs)
+                        },
+                    )
+                    if (FormState.recordCustomMode) {
+                        TextField(
+                            state = recordMinField,
+                            label = "自定义分钟数，范围 1 到 360",
+                            useLabelAsPlaceholder = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 8.dp),
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    Text(
+                        text = "文件保存到 Music/WiFiAudio，文件名包含开始录制的时间",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                     )
                 }
             }

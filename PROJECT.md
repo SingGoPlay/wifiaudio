@@ -1,6 +1,6 @@
 # WiFiAudio 项目说明书（新 AI / 新对话 · 无上下文版）
 
-> 最后更新：2026-12-23 ｜ 当前版本 **v4.25**（已提交 / 已发布：GitHub master + Release v4.25）
+> 最后更新：2026-12-24 ｜ 当前版本 **v4.26**（已提交 / 已发布：GitHub master + Release v4.26）
 > 读完本文件 + 目标模块源码即可继续干活。**别乱重构、别改协议、构建前先确认环境。**
 
 ---
@@ -20,7 +20,7 @@
 - 4.22 起 **三档 mode**：`balanced`（均衡）/ `turbo`（极致低延迟）/ `hifi`（极致高音质）、AAudio 修复。
 - 4.24 起两个 App 的界面改用 **Miuix 0.9.5-rc06**（top.yukonga.miuix.kmp）组件库重写，构建链升级为 AGP 9.5.3 / Gradle 9.9.3 / Kotlin 2.5.0 / Compose 1.13 / compileSdk 37.2 / JDK 21。
 - 4.25 起两个 App 同时提供 **Miuix** 与 **Material 3 Expressive（material3 1.5.0）** 两套界面，在外观设置里切换（SharedPreferences `ui_style` = `miuix` / `m3e`，默认 miuix）。
-- **版本号**：App 端必须统一 —— **4.25 / 425**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
+- **版本号**：App 端必须统一 —— **4.26 / 426**；模块 `module.prop` 独立版本线 —— **v3.11 / 311**。
 
 ---
 
@@ -137,7 +137,7 @@ wifiaudio-github/
 ├── apps-android/                  ← 两个 Kotlin App（Gradle）
 │   ├── build.gradle.kts / settings.gradle.kts / gradle.properties
 │   ├── receiver/                  ← 接收端（Kotlin+Compose+M3）
-│   │   ├── build.gradle.kts        (versionCode 425 / "4.25")
+│   │   ├── build.gradle.kts        (versionCode 426 / "4.26")
 │   │   └── src/main/
 │   │       ├── kotlin/.../MainActivity.kt     (~850 行，全部 UI + 状态)
 │   │       ├── java/.../PlayerService.java    (播放服务：TCP/UDP 播放、PcmJitterBuffer、统计)
@@ -146,7 +146,7 @@ wifiaudio-github/
 │   │       ├── java/.../{DecoderEngine,AsyncHardDecoder,SoftDecoderEngine,AacDecoder,OpusDecoder}.java  (4.18 遗留，PCM-only 下未用)
 │   │       └── jniLibs/{arm64-v8a,armeabi-v7a}/libwifiaudio_aaudio.so（+aac/opus 解码 .so）
 │   └── manager/                   ← 管理器（Kotlin+Compose+M3）
-│       ├── build.gradle.kts        (versionCode 425 / "4.25")
+│       ├── build.gradle.kts        (versionCode 426 / "4.26")
 │       └── src/main/kotlin/.../MainActivity.kt + java/.../RootShell.java
 ├── wifiaudio/
 │   ├── server/                    ← 发送端服务（Java，app_process 跑）
@@ -272,7 +272,7 @@ cd /workspace/wifiaudio-github && \
   cp wifiaudio/wifiaudio-ksu-v3.9.zip /workspace/release/wifiaudio-ksu.zip
 ```
 
-校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='425' versionName='4.25'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
+校验版本：`qemu-x86_64 -L /workspace/toolchain/x86root /workspace/android-sdk/build-tools/35.0.0/aapt dump badging <apk> | head -1`（应看到 `versionCode='426' versionName='4.26'`）；`unzip -p wifiaudio-ksu.zip module.prop` → `v3.11 / 311`。
 
 ### JNI 重新编译（改 `wifiaudio/server/jni/aaudio_jni.c` 后）
 
@@ -313,7 +313,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
 
 ### 改版本号要动的地方（App 端统一！）
 
-- `apps-android/receiver/build.gradle.kts` → `versionCode = 425` / `versionName = "4.25"`
+- `apps-android/receiver/build.gradle.kts` → `versionCode = 426` / `versionName = "4.26"`
 - `apps-android/manager/build.gradle.kts` → 同上
 - `wifiaudio/module/module.prop` → `version=v3.11` / `versionCode=311`（独立版本线）
 - `PROJECT.md`、`README.md`（版本历史）、`release/使用说明.txt`、`upload_release.sh` 默认 TAG
@@ -333,7 +333,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
   QEMU_LD_PREFIX=/workspace/toolchain/x86root GH_TOKEN=<token> bash upload_release.sh v4.22 "说明"
   ```
 - `upload_release.sh` 会：用 aapt 校验 APK versionName==tag（**防呆，之前踩过传旧包**）→ 打 tag+push → 建/复用 Release → 删同名旧资产 → 上传 → 比对 sha256 digest。
-- 当前已发布：**v4.25**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.25 ，安装包使用 Moyle 签名）。
+- 当前已发布：**v4.26**（https://github.com/SingGoPlay/wifiaudio/releases/tag/v4.26 ，安装包使用 Moyle 签名）。
 
 ---
 
@@ -347,6 +347,7 @@ cp /tmp/libwifiaudio_aaudio_v7.so apps-android/receiver/src/main/jniLibs/armeabi
    - **2026-12-17 移除**：发声器 App（`tone/`、`WifiAudioTone.apk`）已彻底删除，构建/发布脚本不再包含它；接收端内置 1kHz 测试音仍保留。
    - **2026-12-17 修复**：v4.22 `libwifiaudio_aaudio.so`（arm64/v7）链接时漏了 `-llog -lc -lm -ldl`，导致 `System.loadLibrary` 失败（`cannot locate symbol "__android_log_print"` / `"calloc"`）→ 选 AAudio 输出时连接成功后 `AaudioNative.open` 抛 `UnsatisfiedLinkError` 闪退。已用 NDK r27c 按 §6 命令重链（新增 `-llog -lc -lm -ldl`），并同步替换 `jniLibs` / `server/jni` / `release/*.apk`；Java 侧补了 `AaudioNative.isLoaded()` + 异常回退。
    - 注意：已装旧版接收端的设备需要**卸载后重装**（APK 重新签名，签名不一致无法覆盖安装）。
+   - **2026-12-24（v4.26）**：接收端新增 PCM 录制为 WAV：`PcmRecorder.java`（有界队列 + 独立 `pcm-recorder` 线程，按从开始录制起每 N 分钟分段，封口时回写 RIFF/data 长度，MediaStore 写入公共目录 Music/WiFiAudio（API 29+ IS_PENDING；API 26–28 直接写公共目录，需 `WRITE_EXTERNAL_STORAGE`，manifest maxSdkVersion=28））。录制内容为网络收到的原始 PCM（TCP 在 `playPcmStream` 的 `in.read` 后、UDP 在 `playUdp` 收到新 seq 的 payload 后调用 `recordPcm`；UDP 丢包补静音/重复包不写入）；PlayerService 新增 `ACTION_SET_RECORDING`（`EXTRA_RECORD`、`EXTRA_RECORD_MINUTES`），CONNECT 也带这两个 extra；断开/停止时 `endSession` 封口当前文件。界面（Miuix 与 M3E 两套）在「录制」分组里提供录制开关、预设分段 1/5/15/30/60 分钟 + 自定义 1–360 分钟（`record_enabled` / `record_minutes` / `record_custom` 存 prefs）。已在本机验证 TCP/UDP 录制、1 分钟自动分段（60.01s/文件）与开关停止封口，Python `wave` 校验文件头正确。版本号 4.26（426）。
    - **2026-12-23（v4.25）**：两个 App 各拆成「共享逻辑 + 两套界面」四个/六个文件：`MainActivity.kt`（入口、`AppState`/`FormState` 或 `ManagerModel`、业务函数）+ `*MiuixScreen.kt`（Miuix 界面）+ `*M3eScreen.kt`（Material 3 Expressive：`MaterialExpressiveTheme`、`MediumFlexibleTopAppBar`、`MaterialTheme.shapes.large` 卡片、`AlertDialog`、`SnackbarHost`，色板 API 31+ 走动态取色否则 `expressiveLightColorScheme()`/`darkColorScheme()`；1.5.0 没有 `expressiveDarkColorScheme`，深色用 `darkColorScheme()`）。外观设置里「界面风格」下拉切换，`ui_style` 存 prefs，切换即重组到另一套界面。接收端「实时状态」移到最上方，状态点/文字按 `AppState.linkState` 着色：播放=绿、连接失败=红、连接中=主色、未连接=灰。版本号 4.25（425）。
    - **2026-12-23（v4.24）**：两个 App 界面按 `miuix-guidelines` / `miuix-components` 技能重写为 Miuix 0.9.5-rc06 组件（Scaffold + TopAppBar + SmallTitle + Card + *Preference / OverlayDialog / Snackbar），界面中文去掉括号注释和 AI 腔；构建链升级 AGP 9.5.3 / Gradle 9.9.3 / Kotlin 2.5.0 / compileSdk 37.2 / JDK 21；版本号 4.24（424）。
    - **2026-12-22（v4.23）**：版本号 4.22→4.23（423）；管理器磁贴图标改为自定义 `res/drawable-xxhdpi/tile_icon.png`（来自工作区「磁贴开关.png」裁边转 144px 透明底黑字 mask，系统运行时按状态着色）；`WifiAudioTileService` 用 `getIdentifier("tile_icon","drawable",pkg)` 取图标并回退 `icon2`。

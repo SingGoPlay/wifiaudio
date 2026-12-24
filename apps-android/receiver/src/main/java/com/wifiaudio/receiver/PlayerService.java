@@ -47,6 +47,7 @@ public class PlayerService extends Service {
     private static final byte[] MAGIC = {'W', 'F', 'A', 'U'};
 
     public static final String ACTION_CONNECT = "com.wifiaudio.receiver.CONNECT";
+    public static final String ACTION_SET_RECORDING = "com.wifiaudio.receiver.SET_RECORDING";
     public static final String ACTION_STOP = "com.wifiaudio.receiver.STOP";
     public static final String ACTION_TEST_TONE = "com.wifiaudio.receiver.TEST_TONE";
     public static final String ACTION_VOLUME = "com.wifiaudio.receiver.SET_VOLUME";
@@ -59,6 +60,8 @@ public class PlayerService extends Service {
     public static final String EXTRA_DECODER_NAME = "decoder_name"; // null=自动
     public static final String EXTRA_VOLUME = "volume";          // 0-100
     public static final String EXTRA_AUTORECONNECT = "autoreconnect"; // 1=断线重连
+    public static final String EXTRA_RECORD = "record";           // 1=录制收到的原始 PCM 为 WAV
+    public static final String EXTRA_RECORD_MINUTES = "record_minutes"; // 录制分段时长（分钟）
 
     public static final String ACTION_STATE = "com.wifiaudio.receiver.STATE";
     public static final String EXTRA_STATE = "state";
@@ -115,6 +118,10 @@ public class PlayerService extends Service {
     private volatile int volume = 100;
     private volatile boolean autoReconnect = false;
     private volatile boolean userStopped = false;
+    private PcmRecorder recorder;
+    private volatile boolean recordEnabled = false;
+    private volatile int recordMinutes = 5;
+    private volatile boolean recordSession = false;
     // 统计
     private volatile String statTransport = "-";
     private volatile String statCodecName = "-";
@@ -177,6 +184,7 @@ public class PlayerService extends Service {
         super.onCreate();
         createChannel();
         initLogFile(this);
+        recorder = new PcmRecorder(this);
         addLog("======== WiFiAudio 接收端启动 ========");
         startForeground(1, buildNotification("正在准备…"));
     }
@@ -192,6 +200,12 @@ public class PlayerService extends Service {
         }
         if (ACTION_TEST_TONE.equals(action)) {
             playTestTone();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_SET_RECORDING.equals(action)) {
+            boolean on = "1".equals(intent.getStringExtra(EXTRA_RECORD));
+            int minutes = intent.getIntExtra(EXTRA_RECORD_MINUTES, recordMinutes);
+            applyRecordingSetting(on, minutes);
             return START_NOT_STICKY;
         }
         if (ACTION_VOLUME.equals(action)) {
@@ -223,9 +237,59 @@ public class PlayerService extends Service {
             if (decoderName == null) decoderName = "";
             volume = intent.getIntExtra(EXTRA_VOLUME, 100);
             autoReconnect = "1".equals(intent.getStringExtra(EXTRA_AUTORECONNECT));
+            recordEnabled = "1".equals(intent.getStringExtra(EXTRA_RECORD));
+            recordMinutes = clampRecordMinutes(intent.getIntExtra(EXTRA_RECORD_MINUTES, recordMinutes));
+            if (recorder != null) recorder.setIntervalMinutes(recordMinutes);
             startPlayback(ip, port, transport, buffer);
         }
         return START_NOT_STICKY;
+    }
+
+    private static int clampRecordMinutes(int minutes) {
+        return Math.max(1, Math.min(360, minutes));
+    }
+
+    /** 界面切换录制开关或分段时长时调用 */
+    private void applyRecordingSetting(boolean on, int minutes) {
+        recordMinutes = clampRecordMinutes(minutes);
+        if (recorder != null) recorder.setIntervalMinutes(recordMinutes);
+        boolean changed = (recordEnabled != on);
+        recordEnabled = on;
+        if (!on) {
+            stopRecordingSession();
+            if (changed) addLog("录制已关闭");
+        } else {
+            if (changed) addLog("录制已开启");
+            // 正在播放 PCM 时立刻开始录制；否则等下次连接/重连时由播放流程启动
+            if (running && "PCM".equals(statCodecName) && statRate > 0 && statChannels > 0
+                    && worker != null && worker.isAlive()) {
+                startRecordingSession(statRate, statChannels);
+            }
+        }
+    }
+
+    /** 开始一次录制会话（TCP / UDP 的 PCM 播放开始时调用） */
+    private void startRecordingSession(int rate, int channels) {
+        if (!recordEnabled || recorder == null) return;
+        if (rate <= 0 || channels <= 0) return;
+        if (recordSession) stopRecordingSession();
+        recorder.setIntervalMinutes(recordMinutes);
+        recorder.startSession(rate, channels);
+        recordSession = true;
+    }
+
+    /** 结束当前录制会话并封口当前文件 */
+    private void stopRecordingSession() {
+        if (recorder != null) recorder.endSession();
+        if (recordSession) {
+            recordSession = false;
+            addLog("录制已停止，当前文件已保存");
+        }
+    }
+
+    /** 记录网络收到的原始 PCM 数据 */
+    private void recordPcm(byte[] data, int offset, int length) {
+        if (recordSession && recorder != null) recorder.write(data, offset, length);
     }
 
     private synchronized void startPlayback(final String ip, final int port,
@@ -252,6 +316,7 @@ public class PlayerService extends Service {
     private synchronized void stopPlayback() {
         userStopped = true;
         running = false;
+        stopRecordingSession();
         if (worker != null) {
             worker.interrupt();
             worker = null;
@@ -357,6 +422,7 @@ public class PlayerService extends Service {
                 updateNotification("连接失败");
             }
         } finally {
+            stopRecordingSession();
             try {
                 if (socket != null) socket.close();
             } catch (IOException ignored) {
@@ -414,11 +480,19 @@ public class PlayerService extends Service {
         addLog("PCM 自适应缓冲启动: 目标 " + baseMs + "ms"
                 + (adaptive ? "（自动调节 " + jb.minMs + "-" + jb.maxMs + "ms）" : "（自定义固定）"));
         jb.start();
+        startRecordingSession(rate, channels);
         byte[] buf = new byte[4096 * channels];
-        while (running) {
-            int n = in.read(buf);
-            if (n < 0) break;
-            if (n > 0) jb.write(buf, n);
+        try {
+            while (running) {
+                int n = in.read(buf);
+                if (n < 0) break;
+                if (n > 0) {
+                    jb.write(buf, n);
+                    recordPcm(buf, 0, n);
+                }
+            }
+        } finally {
+            stopRecordingSession();
         }
         jb.close();
         if (pcmOut != null) {
@@ -435,6 +509,7 @@ public class PlayerService extends Service {
     private void playEncodedStream(InputStream in, int codecType, int rate, int channels,
                                    String buffer, int mode) throws Exception {
         boolean isAac = codecType == 1;
+        if (recordEnabled) addLog("当前流不是 PCM，无法录制");
         byte[] first = new byte[8192];
         int firstLen = -1;
         boolean prefixMode = true;
@@ -709,6 +784,8 @@ public class PlayerService extends Service {
         }
         final AudioOut fPcmOut = pcmOut;
 
+        if (codecType == 0) startRecordingSession(rate, channels);
+
         // 抖动缓冲：TreeMap<seq, payload>，按"毫秒"管理水位（兼容任意包粒度；下限 20ms ≈ 1 帧）
         final TreeMap<Long, byte[]> jitter = new TreeMap<Long, byte[]>();
         final boolean isPcm = codecType == 0;
@@ -812,6 +889,7 @@ public class PlayerService extends Service {
             synchronized (jitter) {
                 if (!jitter.containsKey(seq)) {
                     jitter.put(seq, payload);
+                    if (isPcm) recordPcm(payload, 0, payloadLen);
                     queuedMs[0] += pktMs(payloadLen, isPcm, frameBytes, rate);
                     statJitterMs = (int) queuedMs[0];
                     // 防膨胀：超过 3 倍目标缓冲时丢弃最旧的
@@ -824,6 +902,7 @@ public class PlayerService extends Service {
             }
         }
         playThread.interrupt();
+        stopRecordingSession();
         if (fPcmOut != null) {
             try { fPcmOut.close(); } catch (Throwable ignored) {}
             if (currentOut == fPcmOut) currentOut = null;

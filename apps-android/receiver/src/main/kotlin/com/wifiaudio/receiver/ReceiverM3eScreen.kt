@@ -2,9 +2,12 @@
 
 package com.wifiaudio.receiver
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -121,6 +124,29 @@ private fun M3eReceiverScreen(
 
     fun notify(message: String) {
         scope.launch { snackbarHostState.showSnackbar(message) }
+    }
+
+    fun setRecordEnabled(on: Boolean) {
+        FormState.recordEnabled = on
+        applyRecordSettings(context, prefs)
+    }
+
+    val recordPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            setRecordEnabled(true)
+            notify("已开启录制")
+        } else {
+            notify("没有存储权限，无法保存到公共目录")
+        }
+    }
+
+    fun toggleRecord(on: Boolean) {
+        if (on && needsLegacyStoragePermission(context)) {
+            recordPermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            setRecordEnabled(on)
+            notify(if (on) "已开启录制" else "已关闭录制")
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -415,6 +441,65 @@ private fun M3eReceiverScreen(
                             presetNameError = ""
                             showPresetDialog = true
                         },
+                    )
+                }
+            }
+
+            item(key = "record") {
+                SectionTitle("录制")
+                M3eCard {
+                    M3eSwitchRow(
+                        title = "录制音频",
+                        summary = when {
+                            !FormState.recordEnabled -> "把收到的 PCM 数据保存为 WAV 文件"
+                            AppState.connected -> "正在录制，关闭开关或断开连接时保存当前文件"
+                            else -> "连接后开始录制"
+                        },
+                        checked = FormState.recordEnabled,
+                        onCheckedChange = { on -> toggleRecord(on) },
+                    )
+                    M3eDropdownRow(
+                        title = "分段时长",
+                        summary = "每 ${FormState.recordMinutes} 分钟保存一个文件",
+                        options = listOf("1 分钟", "5 分钟", "15 分钟", "30 分钟", "60 分钟", "自定义"),
+                        selected = if (FormState.recordCustomMode) 5
+                        else RECORD_PRESETS.indexOf(FormState.recordMinutes).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            if (idx < RECORD_PRESETS.size) {
+                                FormState.recordCustomMode = false
+                                FormState.recordMinutes = RECORD_PRESETS[idx]
+                                FormState.recordCustomText = FormState.recordMinutes.toString()
+                            } else {
+                                FormState.recordCustomMode = true
+                                FormState.recordCustomText = FormState.recordMinutes.toString()
+                            }
+                            applyRecordSettings(context, prefs)
+                        },
+                    )
+                    if (FormState.recordCustomMode) {
+                        OutlinedTextField(
+                            value = FormState.recordCustomText,
+                            onValueChange = { text ->
+                                FormState.recordCustomText = text
+                                val m = text.trim().toIntOrNull()
+                                if (m != null && m in 1..360 && m != FormState.recordMinutes) {
+                                    FormState.recordMinutes = m
+                                    applyRecordSettings(context, prefs)
+                                }
+                            },
+                            label = { Text("自定义分钟数，范围 1 到 360") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+                    Text(
+                        text = "文件保存到 Music/WiFiAudio，文件名包含开始录制的时间",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     )
                 }
             }

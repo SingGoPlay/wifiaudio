@@ -1,6 +1,8 @@
 package com.wifiaudio.receiver
 
+import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -207,7 +209,13 @@ object FormState {
     var customMs by mutableStateOf("")
     var volume by mutableStateOf(100)
     var autoReconnect by mutableStateOf(false)
+    var recordEnabled by mutableStateOf(false)
+    var recordMinutes by mutableStateOf(5)
+    var recordCustomMode by mutableStateOf(false)
+    var recordCustomText by mutableStateOf("5")
 }
+
+internal val RECORD_PRESETS = listOf(1, 5, 15, 30, 60)
 
 internal fun loadFormFromPrefs(prefs: SharedPreferences) {
     FormState.ip = prefs.getString("last_ip", "") ?: ""
@@ -219,6 +227,11 @@ internal fun loadFormFromPrefs(prefs: SharedPreferences) {
     FormState.customMs = prefs.getString("last_custom_ms", "") ?: ""
     FormState.volume = prefs.getInt("last_volume", 100)
     FormState.autoReconnect = prefs.getBoolean("last_reconnect", false)
+    FormState.recordEnabled = prefs.getBoolean("record_enabled", false)
+    val savedMinutes = prefs.getInt("record_minutes", 5).coerceIn(1, 360)
+    FormState.recordMinutes = savedMinutes
+    FormState.recordCustomMode = prefs.getBoolean("record_custom", false) || savedMinutes !in RECORD_PRESETS
+    FormState.recordCustomText = savedMinutes.toString()
 }
 
 /** 把表单保存的地址、端口和选项写回 SharedPreferences */
@@ -271,11 +284,35 @@ internal fun connectReceiver(context: Context, prefs: SharedPreferences): Boolea
     intent.putExtra(PlayerService.EXTRA_AAUDIO, if (FormState.outputIdx == 1) "1" else "0")
     intent.putExtra(PlayerService.EXTRA_VOLUME, FormState.volume)
     intent.putExtra(PlayerService.EXTRA_AUTORECONNECT, if (FormState.autoReconnect) "1" else "0")
+    intent.putExtra(PlayerService.EXTRA_RECORD, if (FormState.recordEnabled) "1" else "0")
+    intent.putExtra(PlayerService.EXTRA_RECORD_MINUTES, FormState.recordMinutes)
     intent.putExtra(PlayerService.EXTRA_DECODE_MODE, "auto")
     intent.putExtra(PlayerService.EXTRA_DECODER_NAME, "")
     context.startForegroundService(intent)
     AppState.onPlayerState("connecting", "正在连接 $host:$port")
     return true
+}
+
+/** 把录制开关与分段时长写入 prefs；如果正在连接，同时通知播放服务立即生效 */
+internal fun applyRecordSettings(context: Context, prefs: SharedPreferences) {
+    prefs.edit()
+        .putBoolean("record_enabled", FormState.recordEnabled)
+        .putInt("record_minutes", FormState.recordMinutes)
+        .putBoolean("record_custom", FormState.recordCustomMode)
+        .apply()
+    if (AppState.connected) {
+        val intent = Intent(context, PlayerService::class.java)
+            .setAction(PlayerService.ACTION_SET_RECORDING)
+            .putExtra(PlayerService.EXTRA_RECORD, if (FormState.recordEnabled) "1" else "0")
+            .putExtra(PlayerService.EXTRA_RECORD_MINUTES, FormState.recordMinutes)
+        context.startService(intent)
+    }
+}
+
+/** Android 8/9 写公共目录需要存储权限，Android 10+ 用 MediaStore 不需要 */
+internal fun needsLegacyStoragePermission(context: Context): Boolean {
+    return Build.VERSION.SDK_INT < 29 &&
+        context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
 }
 
 internal fun disconnectReceiver(context: Context) {
